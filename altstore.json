@@ -25,7 +25,7 @@
           "date": "2026-11-29",
           "localizedDescription": "build 98（0.2.11）：漫画/整理继续阅读改为记录精确滚动像素并在布局稳定后恢复，修正位置不准；修复电影继续阅读卡片海报溢出。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b98/Legado-panda-reader-b98-scroll-fix-unsigned.ipa",
-          "size": 25468622,
+          "size": 25470612,
           "minOSVersion": "15.0"
         },
         {
