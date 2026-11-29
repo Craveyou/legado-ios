@@ -637,23 +637,17 @@ private struct LNContinueReadingArtwork: View {
     @State private var image: UIImage?
 
     var body: some View {
-        // b100：恢复撑满标签的尺寸（等比填满、居中裁掉多余部分）——
-        // 图片自身约束 72×104 + clipped，避免最初「偏移到标签外」的问题
+        // b101：精确还原 b97 构建的海报尺寸（用户指定的版本）
         ZStack {
             ReadingTheme.canvas
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 72, height: 104)
-                    .clipped()
+                Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
                     .font(.system(size: 34, weight: .light))
                     .foregroundStyle(ReadingTheme.accent.opacity(0.55))
             }
         }
-        .frame(width: 72, height: 104)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -720,6 +714,7 @@ private struct LNContinueReadingCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             LNContinueReadingArtwork(record: record)
+                .frame(width: 72, height: 104)
                 .accessibilityHidden(true)
         }
         .padding(20)
