@@ -47,7 +47,7 @@ enum LNCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     var structureExample: String {
         switch self {
-        case .comic: return "漫画/漫画名/第1话/001.jpg\n漫画/漫画名/第2话.pdf\n漫画/漫画名/图片/第3话.jpg + PDF/第4话.pdf"
+        case .comic: return "漫画/漫画名/第1话/001.jpg + 002.jpg\n漫画/漫画名/第2话.pdf\n漫画/漫画名/图片/多张图算一话"
         case .organized: return "整理/作者名/第01章/正文.txt + 插图.jpg + 音视频"
         case .shortDrama: return "短剧/剧名/第01集.mp4 + 剧照/001.jpg\n短剧/剧名单文件.mp4"
         case .movie: return "电影/片名.mp4\n电影/片名.mkv"

@@ -157,22 +157,10 @@ enum LNScanner {
         let files = nodes.filter { !$0.isDirectory }
         let images = files.filter { isImage($0) }
         if !images.isEmpty {
-            // 漫画的图片文件夹里若每幅图按「话」命名（如 第1话.jpg / 第2话.jpg），
-            // 每张图单独成话；纯数字序号（001.jpg）仍是同一话的多张图，整目录一话。
-            // 短剧的剧照包（imageLabel != nil）始终整包一章，不做拆分。
-            if imageLabel == nil, images.count > 1,
-               images.allSatisfy({ sequence($0.name) == nil }) {
-                let orderedImages = LNNaturalSort.sorted(images) { $0.name }
-                for image in orderedImages {
-                    result.append(LNChapter(path: image.path,
-                                            name: (image.name as NSString).deletingPathExtension,
-                                            kind: .images, groupName: nil))
-                }
-            } else {
-                result.append(LNChapter(path: folder.path,
-                                        name: imageLabel ?? folder.name,
-                                        kind: .images, groupName: nil))
-            }
+            // 图片文件夹整目录算一话：章节名 = 文件夹名（短剧剧照包为「剧照」）
+            result.append(LNChapter(path: folder.path,
+                                    name: imageLabel ?? folder.name,
+                                    kind: .images, groupName: nil))
         }
         if pdfEnabled {
             for pdf in files.filter({ isPDF($0) }) {
