@@ -637,12 +637,17 @@ private struct LNContinueReadingArtwork: View {
     @State private var image: UIImage?
 
     var body: some View {
-        // b102：保持 b97 的「撑满标签」画面大小，只修位置——
-        // 尺寸约束与裁剪放在容器上，图片居中填满 72×104，不再溢出到标签外
+        // b103：不裁剪海报。图片等比缩放到刚好装进 72×104（竖版撑满高度约 69×104，
+        // 与原先 72×108 视觉几乎一致；横版按横图显示），整幅画完整落在标签内。
+        // 说明：scaledToFill 让图片比标签大，居中后会向两侧溢出——
+        // 平移只能把溢出从一侧换到另一侧，不能消除，所以这里改用 fit。
         ZStack {
             ReadingTheme.canvas
             if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
                     .font(.system(size: 34, weight: .light))
@@ -650,7 +655,6 @@ private struct LNContinueReadingArtwork: View {
             }
         }
         .frame(width: 72, height: 104)
-        .clipped()
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)

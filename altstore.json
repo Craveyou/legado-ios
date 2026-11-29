@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.16",
+          "buildVersion": "103",
+          "date": "2026-11-29",
+          "localizedDescription": "build 103（0.2.16）：继续阅读电影海报改为等比缩放装进标签，整幅画面完整显示、不再裁剪、不再溢出。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b103/Legado-panda-reader-b103-poster-fit-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.15",
           "buildVersion": "102",
           "date": "2026-11-29",
