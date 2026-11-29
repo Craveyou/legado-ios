@@ -25,7 +25,7 @@
           "date": "2026-11-29",
           "localizedDescription": "build 99（0.2.12）：电影继续阅读海报按原图比例显示（横图横放、竖图竖放）；修复「恢复位置后不滑动直接退出，下次回到第一张图」；整理大类继续阅读只回到上次章首，不记章内位置。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b99/Legado-panda-reader-b99-poster-ratio-unsigned.ipa",
-          "size": 25470612,
+          "size": 25469209,
           "minOSVersion": "15.0"
         },
         {
