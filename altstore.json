@@ -25,7 +25,7 @@
           "date": "2026-11-29",
           "localizedDescription": "build 94（0.2.7）：合集 / NAS 的目录结构按示意图优化——短剧支持「剧名单视频文件」直接成剧；漫画图片文件夹里按话命名的多张图每张单独成话（纯数字序号图片仍为同一话）；更新三类目录说明与结构示例。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b94/Legado-panda-reader-b94-catalog-structures-unsigned.ipa",
-          "size": 26798004,
+          "size": 25448489,
           "minOSVersion": "15.0"
         },
         {
