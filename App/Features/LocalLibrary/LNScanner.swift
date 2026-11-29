@@ -162,7 +162,8 @@ enum LNScanner {
             // 短剧的剧照包（imageLabel != nil）始终整包一章，不做拆分。
             if imageLabel == nil, images.count > 1,
                images.allSatisfy({ sequence($0.name) == nil }) {
-                for image in LNNaturalSort.sorted(images) { $0.name {
+                let orderedImages = LNNaturalSort.sorted(images) { $0.name }
+                for image in orderedImages {
                     result.append(LNChapter(path: image.path,
                                             name: (image.name as NSString).deletingPathExtension,
                                             kind: .images, groupName: nil))
