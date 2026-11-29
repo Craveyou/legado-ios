@@ -139,8 +139,13 @@ struct LNReadingRecord: Codable, Equatable {
     var bookTitle: String       // LNBook.title；电影是文件名
     var chapterPath: String?    // 最近打开的章节；电影无
     var chapterName: String?
-    var isVideo: Bool           // 电影 true，走 LNMoviePlayerView 恢复
+    var isVideo: Bool           // 电影 true，恢复时直接进播放器
     var timestamp: Double
+
+    // b96：更细的恢复位置（旧记录缺这些字段时 Codable 自动补 nil）
+    var scrollFraction: Double? // 章内滚动比例 0~1（漫画 / 整理）
+    var playbackPath: String?   // 最近播放的媒体 path（短剧 / 整理音视频 / 电影）
+    var playbackTime: Double?   // 该媒体的播放秒数
 
     var categoryLabel: String { LNCategory(rawValue: category)?.label ?? category }
 }
@@ -148,6 +153,15 @@ struct LNReadingRecord: Codable, Equatable {
 enum LNReadingTracker {
     private static func storageKey(_ scope: LNReadingScope) -> String {
         "ln.reading.recent.\(scope.rawValue)"
+    }
+
+    /// 章内滚动位置：按「rootID + 书 + 章」独立存储，换章 / 换连接互不干扰
+    private static let scrollStoreKey = "ln.reader.scrollFraction.v1"
+    /// 播放进度：按「rootID + 媒体路径」独立存储，一处播放多处续播
+    private static let playbackStoreKey = "ln.playback.progress.v1"
+
+    private static func key(_ source: any LNLibrarySource, _ path: String) -> String {
+        source.rootID + "|" + path
     }
 
     /// 记录一次书籍章打开（LNChapterListView 点章 / 恢复页进章）
@@ -161,12 +175,16 @@ enum LNReadingTracker {
             chapterPath: chapter.path,
             chapterName: chapter.displayName,
             isVideo: false,
-            timestamp: Date().timeIntervalSince1970
+            timestamp: Date().timeIntervalSince1970,
+            scrollFraction: Self.scrollFraction(source: source, bookPath: book.path,
+                                                chapterPath: chapter.path),
+            playbackPath: nil,
+            playbackTime: nil
         )
         save(record, scope: scope)
     }
 
-    /// 记录一次电影播放（LNMoviePlayerView 出现即算）
+    /// 记录一次电影播放（打开播放器即算）
     static func recordMovie(source: any LNLibrarySource, item: LNMediaItem) {
         let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
         let record = LNReadingRecord(
@@ -177,7 +195,30 @@ enum LNReadingTracker {
             chapterPath: nil,
             chapterName: nil,
             isVideo: true,
-            timestamp: Date().timeIntervalSince1970
+            timestamp: Date().timeIntervalSince1970,
+            scrollFraction: nil,
+            playbackPath: item.path,
+            playbackTime: Self.playbackSeconds(source: source, path: item.path)
+        )
+        save(record, scope: scope)
+    }
+
+    /// b96：记录短剧 / 整理音视频的播放（带所属书信息，继续阅读按单集恢复）
+    static func recordPlayback(source: any LNLibrarySource, category: LNCategory,
+                               bookPath: String, bookTitle: String, item: LNMediaItem) {
+        let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
+        let record = LNReadingRecord(
+            scope: scope.rawValue,
+            category: category.rawValue,
+            bookPath: bookPath,
+            bookTitle: bookTitle,
+            chapterPath: item.path,
+            chapterName: item.fileName,
+            isVideo: true,
+            timestamp: Date().timeIntervalSince1970,
+            scrollFraction: nil,
+            playbackPath: item.path,
+            playbackTime: Self.playbackSeconds(source: source, path: item.path)
         )
         save(record, scope: scope)
     }
@@ -191,5 +232,60 @@ enum LNReadingTracker {
         if let data = try? JSONEncoder().encode(record) {
             UserDefaults.standard.set(data, forKey: storageKey(scope))
         }
+    }
+
+    // MARK: - 章内滚动位置
+
+    static func saveScroll(source: any LNLibrarySource, bookPath: String,
+                           chapterPath: String, fraction: Double) {
+        let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
+        var all = UserDefaults.standard.dictionary(forKey: scrollStoreKey) as? [String: Double] ?? [:]
+        all[key(source, bookPath + "|" + chapterPath)] = min(max(fraction, 0), 1)
+        UserDefaults.standard.set(all, forKey: scrollStoreKey)
+
+        if var record = recent(scope), record.bookPath == bookPath,
+           record.chapterPath == chapterPath {
+            record.scrollFraction = fraction
+            save(record, scope: scope)
+        }
+    }
+
+    static func scrollFraction(source: any LNLibrarySource, bookPath: String,
+                               chapterPath: String) -> Double? {
+        let all = UserDefaults.standard.dictionary(forKey: scrollStoreKey) as? [String: Double] ?? [:]
+        return all[key(source, bookPath + "|" + chapterPath)]
+    }
+
+    static func clearScroll(source: any LNLibrarySource, bookPath: String, chapterPath: String) {
+        var all = UserDefaults.standard.dictionary(forKey: scrollStoreKey) as? [String: Double] ?? [:]
+        all[key(source, bookPath + "|" + chapterPath)] = nil
+        UserDefaults.standard.set(all, forKey: scrollStoreKey)
+    }
+
+    // MARK: - 播放进度（电影 / 短剧 / 整理音视频共用）
+
+    static func savePlayback(source: any LNLibrarySource, path: String, seconds: Double) {
+        let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
+        var all = UserDefaults.standard.dictionary(forKey: playbackStoreKey) as? [String: Double] ?? [:]
+        all[key(source, path)] = max(0, seconds)
+        UserDefaults.standard.set(all, forKey: playbackStoreKey)
+
+        if var record = recent(scope),
+           record.bookPath == path || record.chapterPath == path || record.playbackPath == path {
+            record.playbackPath = path
+            record.playbackTime = seconds
+            save(record, scope: scope)
+        }
+    }
+
+    static func playbackSeconds(source: any LNLibrarySource, path: String) -> Double? {
+        let all = UserDefaults.standard.dictionary(forKey: playbackStoreKey) as? [String: Double] ?? [:]
+        return all[key(source, path)]
+    }
+
+    static func clearPlayback(source: any LNLibrarySource, path: String) {
+        var all = UserDefaults.standard.dictionary(forKey: playbackStoreKey) as? [String: Double] ?? [:]
+        all[key(source, path)] = nil
+        UserDefaults.standard.set(all, forKey: playbackStoreKey)
     }
 }

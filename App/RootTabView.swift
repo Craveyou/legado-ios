@@ -700,13 +700,26 @@ private struct LNRecordDestination: View {
     @State private var restoredBook: LNBook?
     @State private var restoredChapter: LNChapter?
     @State private var chapters: [LNChapter] = []
-    @State private var movieItem: LNMediaItem?
+    /// b96：视频类继续阅读（电影 / 短剧单集）统一走直播页
+    @State private var directPlayback: DirectPlayback?
     @State private var errorMessage: String?
+
+    private struct DirectPlayback: Identifiable {
+        let id = UUID()
+        let item: LNMediaItem
+        let category: LNCategory
+        let bookPath: String?
+        let bookTitle: String?
+    }
 
     var body: some View {
         Group {
-            if let movieItem {
-                LNMoviePlayerView(item: movieItem, source: source)
+            if let directPlayback {
+                // b96：电影 / 短剧单集继续阅读直接进全屏播放
+                LNDirectPlayerView(item: directPlayback.item, source: source,
+                                   category: directPlayback.category,
+                                   bookPath: directPlayback.bookPath,
+                                   bookTitle: directPlayback.bookTitle)
             } else if let book = restoredBook, let chapter = restoredChapter {
                 LNReaderView(book: book, chapter: chapter, source: source, chapters: chapters)
             } else if let errorMessage {
@@ -722,10 +735,18 @@ private struct LNRecordDestination: View {
     }
 
     private func restore() async {
-        guard restoredBook == nil, movieItem == nil, errorMessage == nil else { return }
+        guard restoredBook == nil, directPlayback == nil, errorMessage == nil else { return }
         if record.isVideo {
-            // 电影只需 path / 文件名即可重建条目；文件已删时播放页自己会报错
-            movieItem = LNMediaItem(path: record.bookPath, fileName: record.bookTitle, kind: .video)
+            // b96：电影 = bookPath 即视频；短剧单集 = chapterPath 是视频、bookPath 是书
+            let isEpisode = record.chapterPath != nil
+            let path = record.chapterPath ?? record.bookPath
+            let title = record.chapterName ?? record.bookTitle
+            directPlayback = DirectPlayback(
+                item: LNMediaItem(path: path, fileName: title, kind: .video),
+                category: LNCategory(rawValue: record.category) ?? .movie,
+                bookPath: isEpisode ? record.bookPath : nil,
+                bookTitle: isEpisode ? record.bookTitle : nil
+            )
             return
         }
         do {

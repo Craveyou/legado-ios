@@ -220,7 +220,7 @@ struct LNMovieListView: View {
         LazyVGrid(columns: columns, spacing: 18) {
             ForEach(items) { movie in
                 NavigationLink {
-                    LNMoviePlayerView(item: movie, source: source)
+                    LNDirectPlayerView(item: movie, source: source, category: .movie)
                 } label: {
                     posterCell(movie)
                 }
@@ -479,30 +479,37 @@ struct LNMovieListView: View {
     }
 }
 
-/// 电影播放页：全宽 16:9 播放器，点播放按钮即自动全屏（LNVideoView 内置行为）。
-struct LNMoviePlayerView: View {
+/// b96：直播页——进入即自动全屏播放，关闭全屏即返回，不再有中间播放页。
+/// 电影海报 / 短剧章节 / 继续阅读（视频）都走这里。
+struct LNDirectPlayerView: View {
     let item: LNMediaItem
     let source: any LNLibrarySource
+    /// 电影 / 短剧 / 整理音视频：决定继续阅读记录写到哪个分类
+    var category: LNCategory = .movie
+    /// 如果是某本书里的一集，传书路径与书名；电影传 nil
+    var bookPath: String?
+    var bookTitle: String?
+
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                // playerHeight 传 nil：按 16:9 自适应宽度，电影画面比章内小卡片大得多
-                LNVideoView(item: item, source: source, playerHeight: nil)
-                Text("建议横屏或点右上角全屏观看；缓存过的片段下次打开会更快。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 24)
+        LNVideoView(item: item, source: source, playerHeight: nil,
+                    autoPresentFullscreen: true) {
+            dismiss()   // 全屏关闭即退回上一页（海报墙 / 章节列表）
         }
         .background(ReadingTheme.canvas.ignoresSafeArea())
-        .navigationTitle(item.fileName)
-        .navigationBarTitleDisplayMode(.inline)
-        .lnShowsTabBar()
-        // b88：出现即记入 LN「继续阅读」（NAS Tab 的电影记录）
-        .onAppear { LNReadingTracker.recordMovie(source: source, item: item) }
+        .navigationBarHidden(true)
+        .lnHidesTabBar()
+        .onAppear {
+            // 电影写电影记录；短剧 / 整理音视频写对应分类的记录（含书信息）
+            if let bookPath, let bookTitle {
+                LNReadingTracker.recordPlayback(source: source, category: category,
+                                                bookPath: bookPath, bookTitle: bookTitle,
+                                                item: item)
+            } else {
+                LNReadingTracker.recordMovie(source: source, item: item)
+            }
+        }
     }
 }
 
@@ -675,6 +682,30 @@ struct LNChapterListView: View {
                     chapterRow(chapter)
                 }
                 .buttonStyle(.plain)
+            } else if book.category == .shortDrama,
+                      chapter.kind == .video || chapter.kind == .audio {
+                // b96：短剧的视频/音频章直接全屏播放，跳过中间的阅读页
+                NavigationLink {
+                    LNDirectPlayerView(
+                        item: LNMediaItem(path: chapter.path,
+                                          fileName: chapter.displayName,
+                                          kind: chapter.kind == .audio ? .audio : .video),
+                        source: source,
+                        category: .shortDrama,
+                        bookPath: book.path,
+                        bookTitle: book.title
+                    )
+                } label: {
+                    chapterRow(chapter)
+                }
+                .buttonStyle(.plain)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        Task { await deleteChapter(chapter) }
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
             } else {
                 Button {
                     // b88：写入 LN「继续阅读」记录（合集 / NAS Tab 各自显示）

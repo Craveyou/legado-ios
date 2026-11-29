@@ -23,8 +23,10 @@ struct LNVideoView: View {
     /// 画面高度：章内嵌 / 短剧用 240；传 nil 表示按 16:9 自适应铺满宽度
     /// （电影整页播放需要更大的画面）
     var playerHeight: CGFloat? = 240
-    /// 全屏关闭回调：阅读页靠它把滚动位置拉回视频处（章尾）。
-    /// 必须保持为最后一个参数——阅读页是用尾随闭包传的。
+    /// b96：进入即自动全屏播放（电影海报 / 短剧章节「直接播放」用）
+    var autoPresentFullscreen = false
+    /// 全屏关闭回调：阅读页靠它把滚动位置拉回视频处（章尾）；
+    /// 直播页靠它自动返回上一页。必须保持为最后一个参数——用尾随闭包传。
     var onFullscreenEnd: (() -> Void)? = nil
 
     @State private var box = LNKSPlayerBox()
@@ -41,6 +43,11 @@ struct LNVideoView: View {
     @State private var allowStreaming = true
     /// SwiftUI 全屏呈现
     @State private var showFullscreen = false
+
+    /// b96：进入时从本机读取的续播秒数（按媒体路径存，电影/短剧/整理共用）
+    @State private var resumeSeconds: Double = 0
+    /// 落盘节流：上次写入的整秒刻度（每 5 秒写一次，避免高频写 UserDefaults）
+    @State private var lastPersistedBucket: Double = -1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -64,6 +71,7 @@ struct LNVideoView: View {
             if let url, let options {
                 LNKSPlayerHost(box: box, url: url, options: options,
                                autoFullscreenOnPlay: shouldAutoFullscreen,
+                               resumeTime: resumeSeconds,
                                onRequestFullscreen: requestFullscreen)
                     .modifier(LNPlayerSizing(height: playerHeight))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -100,13 +108,33 @@ struct LNVideoView: View {
             box.onDuration = { total in
                 if duration != total { duration = total }
             }
-            box.onFinishError = { handlePlaybackError($0) }
+            // b96：播放进度落盘（内嵌与全屏实例都会回调这里）
+            box.onProgress = { current, total in
+                guard total > 0, current > 0 else { return }
+                let bucket = (current / 5).rounded(.down) * 5
+                if bucket > lastPersistedBucket + 4.9 {
+                    lastPersistedBucket = bucket
+                    LNReadingTracker.savePlayback(source: source, path: item.path,
+                                                  seconds: current)
+                }
+            }
+            box.onFinishError = { error in
+                if error == nil {
+                    // 正常播完：清掉进度，下次从头播放
+                    LNReadingTracker.clearPlayback(source: source, path: item.path)
+                } else {
+                    handlePlaybackError(error)
+                }
+            }
             box.onRequestFullscreen = { requestFullscreen() }
         }
         .fullScreenCover(isPresented: $showFullscreen, onDismiss: {
             // 退出全屏：把全屏里的进度/播放状态写回内嵌实例，再续播
             if let layer = box.view?.playerLayer, sync.time > 0 {
                 layer.seek(time: sync.time, autoPlay: sync.wasPlaying) { _ in }
+                // b96：退出全屏立刻落盘一次，避免节流窗口内的拖动丢失
+                LNReadingTracker.savePlayback(source: source, path: item.path,
+                                              seconds: sync.time)
             }
             // 全屏里改过字幕选择的话，让内嵌实例跟着切（保持两边一致）
             if let embedded = box.view {
@@ -135,7 +163,10 @@ struct LNVideoView: View {
     /// 实测会断（播放中中心按钮不消失、进度不走、控制条无响应）。
     private func requestFullscreen() {
         guard let layer = box.view?.playerLayer else { return }
-        sync.time = layer.player.currentPlaybackTime
+        // 内嵌还没 seek 生效时 currentPlaybackTime 仍是 0，用本机续播位置兜底，
+        // 避免「点播放自动全屏」从 0 开始（b96）
+        let current = layer.player.currentPlaybackTime
+        sync.time = current > 0 ? current : resumeSeconds
         sync.wasPlaying = layer.state.isPlaying
         // 字幕选择也带过去（全屏是独立实例，不传的话用户在内嵌选的中文字幕会丢）
         sync.subtitleID = box.view?.srtControl.selectedSubtitleInfo?.subtitleID
@@ -234,7 +265,16 @@ struct LNVideoView: View {
         url = newURL
         options = newOptions
         box.coverImage = nil
+        // b96：读取本机续播位置（内嵌 seek 与全屏 startTime 都用它）
+        resumeSeconds = LNReadingTracker.playbackSeconds(source: source, path: item.path) ?? 0
+        lastPersistedBucket = (resumeSeconds / 5).rounded(.down) * 5
+        sync.time = resumeSeconds
         Task { await loadCoverImage(url: newURL, options: newOptions) }
+        // 直播模式：播放器就绪后立刻弹全屏并从续播位置自动播放
+        if autoPresentFullscreen {
+            sync.wasPlaying = true
+            Task { @MainActor in showFullscreen = true }
+        }
     }
 
     /// 播放前抓一帧真实画面当封面，替换掉渐变占位图。
@@ -332,6 +372,8 @@ final class LNKSPlayerBox: NSObject, PlayerControllerDelegate {
     /// 当前内嵌宿主的播放器视图（全屏接管 layer 时用它找回内嵌视图）
     weak var view: LNPlayerView?
     var onDuration: ((Double) -> Void)?
+    /// b96：播放进度（当前秒, 总秒）——内嵌与全屏实例都会回调
+    var onProgress: ((Double, Double) -> Void)?
     var onFinishError: ((Error?) -> Void)?
     /// 请求进入全屏（SwiftUI 侧置 showFullscreen = true）
     var onRequestFullscreen: (() -> Void)?
@@ -344,9 +386,10 @@ final class LNKSPlayerBox: NSObject, PlayerControllerDelegate {
     var coverImage: UIImage?
 
     func playerController(state _: KSPlayerState) {}
-    func playerController(currentTime _: TimeInterval, totalTime: TimeInterval) {
+    func playerController(currentTime: TimeInterval, totalTime: TimeInterval) {
         guard totalTime > 0, totalTime.isFinite else { return }
         onDuration?(totalTime)
+        onProgress?(currentTime, totalTime)
     }
     func playerController(finish error: Error?) {
         onFinishError?(error)
@@ -590,6 +633,8 @@ struct LNKSPlayerHost: UIViewRepresentable {
     let options: KSOptions
     /// 视频类内容才自动全屏（音频不弹全屏）
     let autoFullscreenOnPlay: Bool
+    /// b96：进入时在播放器 ready 前挂上的续播位置
+    let resumeTime: Double
     let onRequestFullscreen: () -> Void
 
     func makeUIView(context _: Context) -> LNPlayerView {
@@ -598,12 +643,18 @@ struct LNKSPlayerHost: UIViewRepresentable {
         playerView.set(url: url, options: options)
         playerView.installPlaceholder(cover: box.coverImage)
         playerView.delegate = box
-        playerView.playTimeDidChange = { _, total in
+        playerView.playTimeDidChange = { current, total in
             guard total > 0, total.isFinite else { return }
             box.onDuration?(total)
+            box.onProgress?(current, total)
         }
         playerView.autoFullscreenOnPlay = autoFullscreenOnPlay
         playerView.onRequestFullscreen = onRequestFullscreen
+        // 未 ready 时 KSPlayer 把 seek 存进 shouldSeekTo，用户点播放后自动消费；
+        // 不 prepareToPlay，避免未经用户操作就自动播放。
+        if resumeTime > 1, let layer = playerView.playerLayer {
+            layer.seek(time: resumeTime, autoPlay: false) { _ in }
+        }
         // NAS 同目录字幕：宿主可能晚于字幕下载完成才创建，创建时补挂一次
         playerView.attachSubtitles(box.subtitleURLs)
         box.view = playerView
@@ -670,9 +721,10 @@ struct LNKSFullscreenHost: UIViewRepresentable {
         playerView.installPlaceholder(cover: box.coverImage)
         // 全屏实例自己就是 layer 的 delegate（状态回调直接驱动自己的控制条）
         playerView.delegate = box
-        playerView.playTimeDidChange = { _, total in
+        playerView.playTimeDidChange = { current, total in
             guard total > 0, total.isFinite else { return }
             box.onDuration?(total)
+            box.onProgress?(current, total)
         }
         // 续播：未 ready 时 KSPlayer 把 seek 存进 shouldSeekTo / isAutoPlay，
         // 等 readyToPlay 回调再消费（seek 到 startTime 并按 autoPlay 播放）。

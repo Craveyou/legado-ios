@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.9",
+          "buildVersion": "96",
+          "date": "2026-11-29",
+          "localizedDescription": "build 96（0.2.9）：继续阅读定位更精确——漫画恢复到上次章内滚动位置；短剧/电影/整理音视频记住播放秒数并自动续播；电影点海报、短剧点章节直接全屏播放，电影中间播放页已移除。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b96/Legado-panda-reader-b96-resume-playback-unsigned.ipa",
+          "size": 25445941,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.8",
           "buildVersion": "95",
           "date": "2026-11-29",
