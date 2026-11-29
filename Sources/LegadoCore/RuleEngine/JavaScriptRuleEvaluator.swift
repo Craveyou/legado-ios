@@ -4,6 +4,10 @@ import Foundation
 import JavaScriptCore
 import SwiftSoup
 
+protocol BookUpdateJavaScriptRefreshing: Sendable {
+    func refreshBook(_ book: Book, research: Bool) throws -> Book
+}
+
 public struct RuleExecutionContext: Sendable {
     var nestedRuleDepth = 0
     var replacesEachListItem = false

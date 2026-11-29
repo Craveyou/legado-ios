@@ -121,23 +121,6 @@ struct RSSVariableStoreTests {
         #expect(try store.get(origin: "source", link: "article", key: "key") == "committed")
     }
 
-    @Test func articleIdentityChangesKeepLargeVariablesBoundToTheOpenedArticle() async throws {
-        let directory = directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = RSSVariableStore(directory: directory)
-        let source = RssSource(sourceUrl: "https://identity.test", sourceName: "identity")
-        let article = RssArticle(origin: source.sourceUrl, title: "original", link:
-            "@js:rssArticle.link = '/changed'; rssArticle.origin = 'changed-origin'; java.put('payload', 'x'.repeat(10000)); '/request'")
-        let result = try await RSSService(
-            transport: RSSVariableTestTransport(), urlBuilder: .init(rssVariableStore: store),
-            engine: .init(javaScript: .init(rssVariableStore: store)), networkPolicy: .init()
-        ).contentDetailed(article: article, rule: "@js:java.get('payload').length", source: source)
-        #expect(result.content == "10000")
-        #expect(result.article.link == "/changed")
-        #expect(try store.get(origin: article.origin, link: article.link, key: "payload")?.count == 10000)
-        #expect(try store.get(origin: "changed-origin", link: "/changed", key: "payload") == nil)
-    }
-
     @Test func storageIOFailureProducesRuleDiagnostic() async throws {
         let directory = directory()
         try Data("file cannot be a directory".utf8).write(to: directory)
@@ -147,28 +130,6 @@ struct RSSVariableStoreTests {
             context: .init(rssArticle: .init(origin: "source", link: "article")))
         #expect(result.diagnostics.contains { $0.severity == .error })
         #expect(result.joinedString != "success")
-    }
-
-    @Test func listParsingStagesLargeValuesUntilEachFinalArticleURLIsKnown() async throws {
-        let directory = directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = RSSVariableStore(directory: directory)
-        var source = RssSource(sourceUrl: "https://list-big.test", sourceName: "source")
-        source.ruleArticles = "$.items"
-        source.ruleTitle = "$.title"
-        source.ruleDescription = "@js:java.put('payload', rssArticle.title.repeat(10000)); 'summary'"
-        source.ruleLink = "@js:'/' + rssArticle.title"
-        let report = try await RSSRuleParser(engine: .init(javaScript: .init(rssVariableStore: store))).parse(
-            sortName: "news", sortURL: source.sourceUrl, redirectURL: source.sourceUrl,
-            body: #"{"items":[{"title":"a"},{"title":"b"}]}"#, source: source
-        )
-        #expect(report.diagnostics.isEmpty)
-        #expect(report.result.articles.count == 2)
-        for article in report.result.articles {
-            #expect(article.variableMap["payload"] == nil)
-            #expect(try store.get(origin: article.origin, link: article.link, key: "payload") == String(repeating: article.title, count: 10000))
-        }
-        #expect(try store.get(origin: "", link: "", key: "payload") == nil)
     }
 
     @Test func putRulesSpillAndLaterJavaScriptReadsTheStoredValue() async throws {
@@ -185,11 +146,5 @@ struct RSSVariableStoreTests {
             context: .init(rssArticle: result.rssArticle))
         #expect(get.diagnostics.isEmpty)
         #expect(get.joinedString == "10000")
-    }
-}
-
-private struct RSSVariableTestTransport: HTTPTransport {
-    func data(for request: URLRequest) async throws -> HTTPResponse {
-        .init(data: Data("body".utf8), statusCode: 200, headers: [:], finalURL: request.url!)
     }
 }

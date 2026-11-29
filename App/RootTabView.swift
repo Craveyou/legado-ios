@@ -2,13 +2,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct RootTabView: View {
-    @EnvironmentObject private var sourceLibrary: SourceLibraryModel
+    @EnvironmentObject private var notices: AppNoticeModel
     private enum Tab: Hashable { case bookshelf, explore, local, nas, my }
     @State private var selection: Tab
     @State private var showsDemoReader = false
     @State private var didOpenDemoReader = false
-    @State private var sourceImportIsPresented = false
-    @State private var displayedSourceNotice: SourceLibraryModel.Notice?
+    @State private var displayedNotice: AppNoticeModel.Notice?
     @AppStorage("themeMode") private var themeMode = "0"
 
     init() {
@@ -35,17 +34,7 @@ struct RootTabView: View {
     var body: some View {
         TabView(selection: $selection) {
             ReadingNavigationStack {
-                Group {
-                    if ProcessInfo.processInfo.arguments.contains("-uiDemoBookDetail") {
-                        BookDetailView(
-                            demoBook: DemoContent.books[0],
-                            source: DemoContent.sources[0],
-                            chapters: DemoContent.readerChapters
-                        )
-                    } else {
-                        BookshelfView()
-                    }
-                }
+                BookshelfView()
                 .readingNavigationDestination(isPresented: $showsDemoReader) {
                     ReaderView(
                         demoBook: DemoContent.books[0],
@@ -102,26 +91,18 @@ struct RootTabView: View {
         .transaction { transaction in
             if themeMode == "3" { transaction.animation = nil }
         }
-        .onChange(of: sourceLibrary.notice?.id) { _ in
-            displayedSourceNotice = sourceLibrary.notice
+        .onChange(of: notices.notice?.id) { _ in
+            displayedNotice = notices.notice
         }
-        .alert(item: $displayedSourceNotice) { notice in
+        .alert(item: $displayedNotice) { notice in
             Alert(
                 title: Text(notice.title),
                 message: Text(notice.detail),
-                dismissButton: .default(Text("好")) { sourceLibrary.notice = nil }
+                dismissButton: .default(Text("好")) { notices.notice = nil }
             )
         }
         .tint(ReadingTheme.accent)
         .toggleStyle(SwitchToggleStyle(tint: ReadingTheme.toggleTint))
-    }
-
-    private var requestedDemoPage: String? {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard let index = arguments.firstIndex(of: "-uiDemoTab"), arguments.indices.contains(index + 1) else {
-            return nil
-        }
-        return arguments[index + 1]
     }
 
 }
@@ -129,7 +110,6 @@ struct RootTabView: View {
 private struct BookshelfView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @EnvironmentObject private var library: BookLibraryModel
-    @EnvironmentObject private var sources: SourceLibraryModel
     @State private var showsLocalImporter = false
     @State private var pendingLocalFiles: [LocalBookImportFile] = []
     @State private var selectedGroupID = BookGroup.idAll
@@ -168,9 +148,7 @@ private struct BookshelfView: View {
                                 .padding(.top, min(80, max(24, geometry.size.height * 0.075)))
                         } else {
                             if let book = recentBook {
-                                ContinueReadingSection(book: book,
-                                                       source: sources.sources.first { $0.bookSourceUrl == book.origin },
-                                                       horizontalInset: 0)
+                                ContinueReadingSection(book: book, horizontalInset: 0)
                             }
                             bookshelfSummary
                             if bookshelfLayout.hasPrefix("grid") {
@@ -198,10 +176,6 @@ private struct BookshelfView: View {
         }
         .background(ReadingTheme.canvas)
         .navigationBarHidden(true)
-        .refreshable {
-            guard selectedGroup.enableRefresh else { return }
-            await library.checkForUpdates(sources: sources.sources, group: selectedGroup)
-        }
         .readingLocalBookFileImporter(isPresented: $showsLocalImporter) { files in
             pendingLocalFiles = files
         } onError: { error in
@@ -230,14 +204,6 @@ private struct BookshelfView: View {
             Button("好") { library.clearError() }
         } message: {
             Text(library.errorMessage ?? "未知错误")
-        }
-        .alert("书架更新", isPresented: Binding(
-            get: { library.updateMessage != nil },
-            set: { if !$0 { library.clearUpdateMessage() } }
-        )) {
-            Button("好") { library.clearUpdateMessage() }
-        } message: {
-            Text(library.updateMessage ?? "")
         }
     }
 
@@ -275,13 +241,7 @@ private struct BookshelfView: View {
 
     @ViewBuilder
     private var bookshelfMenu: some View {
-        if library.isCheckingUpdates {
-            ProgressView().controlSize(.small).frame(width: 44, height: 44)
-        } else {
-            Menu {
-                Button("更新目录", systemImage: "arrow.clockwise") {
-                    Task { await library.checkForUpdates(sources: sources.sources, group: selectedGroup) }
-                }
+        Menu {
                 Button("本地书", systemImage: "plus") { showsLocalImporter = true }
                 Button("书架分组", systemImage: "rectangle.3.group") { showsGroupManager = true }
                 Menu("本分组设置", systemImage: "slider.horizontal.3") {
@@ -294,14 +254,6 @@ private struct BookshelfView: View {
                     }
                     Button("调整书籍顺序") { showsBookOrder = true }
                         .disabled(displayedBooks.count < 2)
-                    Toggle("允许下拉更新", isOn: Binding(
-                        get: { selectedGroup.enableRefresh },
-                        set: { enabled in Task { await library.setGroupRefreshEnabled(selectedGroup, enabled: enabled) } }
-                    ))
-                    Toggle("仅更新已读至最新章的书", isOn: Binding(
-                        get: { selectedGroup.onlyUpdateRead },
-                        set: { enabled in Task { await library.setGroupOnlyUpdateRead(selectedGroup, enabled: enabled) } }
-                    ))
                 }
                 Menu("书架布局", systemImage: "square.grid.2x2") {
                     layoutButton("列表", value: "list")
@@ -319,7 +271,6 @@ private struct BookshelfView: View {
                 ReadingToolbarIcon(systemName: "ellipsis")
             }
             .accessibilityLabel("更多")
-        }
     }
 
     private var bookshelfGroups: some View {
@@ -406,17 +357,14 @@ private struct BookOrderView: View {
 
 private struct BookshelfBookLink: View {
     @EnvironmentObject private var library: BookLibraryModel
-    @EnvironmentObject private var sources: SourceLibraryModel
     let book: Book
     let compact: Bool
     let grid: Bool
     @State private var showsGroupSelector = false
 
-    private var source: BookSource? { sources.sources.first { $0.bookSourceUrl == book.origin } }
-
     var body: some View {
         NavigationLink {
-            BookshelfBookDestination(book: book, source: source)
+            BookshelfBookDestination(book: book)
         } label: {
             if grid { BookshelfGridItem(book: book) }
             else { BookshelfRow(book: book, compact: compact) }
@@ -424,8 +372,7 @@ private struct BookshelfBookLink: View {
         .buttonStyle(.plain)
         .contextMenu {
             NavigationLink {
-                if let source { BookDetailView(book: book, source: source) }
-                else { LocalBookDetailView(book: book) }
+                LocalBookDetailView(book: book)
             } label: {
                 Label("书籍信息", systemImage: "info.circle")
             }
@@ -485,13 +432,12 @@ private struct BookshelfGridItem: View {
 
 private struct BookshelfBookDestination: View {
     let book: Book
-    let source: BookSource?
 
     var body: some View {
-        if ProcessInfo.processInfo.arguments.contains("-uiDemo"), book.origin != "local" {
+        if ProcessInfo.processInfo.arguments.contains("-uiDemo") {
             ReaderView(demoBook: book, chapters: DemoContent.readerChapters, initialIndex: 0, content: DemoContent.readerText)
         } else {
-            BookshelfReadView(book: book, source: source)
+            BookshelfReadView(book: book)
         }
     }
 }
@@ -502,7 +448,6 @@ private struct BookshelfBookDestination: View {
 /// 缩进把卡片挤窄（b87 曾因此显得比合集 / NAS 的小）。
 private struct ContinueReadingSection: View {
     let book: Book
-    let source: BookSource?
     var horizontalInset: CGFloat = 24
 
     var body: some View {
@@ -511,7 +456,7 @@ private struct ContinueReadingSection: View {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
             NavigationLink {
-                BookshelfBookDestination(book: book, source: source)
+                BookshelfBookDestination(book: book)
             } label: {
                 ContinueReadingCard(book: book)
             }
@@ -1060,23 +1005,12 @@ private struct EmptyBookshelfHero: View {
 
 struct BookshelfReadView: View {
     let book: Book
-    let source: BookSource?
-    @EnvironmentObject private var library: BookLibraryModel
     @StateObject private var model = BookshelfReadViewModel()
 
     var body: some View {
         Group {
             if !model.chapters.isEmpty, let resolvedBook = model.resolvedBook {
-                if let source {
-                    ReaderView(
-                        book: resolvedBook,
-                        chapters: model.chapters,
-                        initialIndex: resolvedBook.durChapterIndex,
-                        source: source
-                    )
-                } else {
-                    ReaderView(book: resolvedBook, chapters: model.chapters, initialIndex: resolvedBook.durChapterIndex)
-                }
+                ReaderView(book: resolvedBook, chapters: model.chapters, initialIndex: resolvedBook.durChapterIndex)
             } else if model.isLoading {
                 ProgressView("正在打开…")
             } else if let errorMessage = model.errorMessage {
@@ -1085,11 +1019,7 @@ struct BookshelfReadView: View {
                 ProgressView("正在打开…")
             }
         }
-        .task {
-            await model.load(book: book, source: source) { report in
-                await library.commitPreparedUpdate(requestedBook: book, report: report)
-            }
-        }
+        .task { await model.load(book: book) }
     }
 }
 
@@ -1238,7 +1168,7 @@ struct SettingsView: View {
                         .font(.headline)
                         .foregroundStyle(ProfileTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("快速搜书，自由阅读")
+                    Text("本地阅读，自由管理")
                         .font(.footnote)
                         .foregroundStyle(ProfileTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1509,7 +1439,6 @@ private struct ProfileSettingIcon: View {
 private struct AllBookmarksView: View {
     @EnvironmentObject private var activity: ReadingActivityModel
     @EnvironmentObject private var library: BookLibraryModel
-    @EnvironmentObject private var sources: SourceLibraryModel
     @State private var editingBookmark: Bookmark?
     @State private var exportsJSON = false
     @State private var exportsMarkdown = false
@@ -1583,11 +1512,7 @@ private struct AllBookmarksView: View {
     @ViewBuilder private func bookmarkLink(_ bookmark: Bookmark) -> some View {
         if let book = matchingBook(bookmark) {
             NavigationLink {
-                BookmarkReaderDestination(
-                    book: book,
-                    bookmark: bookmark,
-                    source: sources.sources.first { $0.bookSourceUrl == book.origin }
-                )
+                BookmarkReaderDestination(book: book, bookmark: bookmark)
             } label: { bookmarkRow(bookmark) }
         } else {
             Button { editingBookmark = bookmark } label: { bookmarkRow(bookmark) }
@@ -1694,10 +1619,8 @@ private struct BookmarkEditorView: View {
 }
 
 private struct BookmarkReaderDestination: View {
-    @EnvironmentObject private var library: BookLibraryModel
     let book: Book
     let bookmark: Bookmark
-    let source: BookSource?
     @State private var chapters: [BookChapter] = []
     @State private var preparedBook: Book?
     @State private var isLoading = true
@@ -1706,13 +1629,7 @@ private struct BookmarkReaderDestination: View {
     var body: some View {
         Group {
             if let preparedBook, !chapters.isEmpty {
-                if book.origin == "local" {
-                    ReaderView(book: preparedBook, chapters: chapters, initialIndex: preparedBook.durChapterIndex)
-                } else if let source {
-                    ReaderView(book: preparedBook, chapters: chapters, initialIndex: preparedBook.durChapterIndex, source: source)
-                } else {
-                    ReadingUnavailableView("书源不可用", systemImage: "network.slash", description: Text("请先恢复或启用这本书对应的书源。"))
-                }
+                ReaderView(book: preparedBook, chapters: chapters, initialIndex: preparedBook.durChapterIndex)
             } else if isLoading {
                 ProgressView("正在恢复书签位置…")
             } else {
@@ -1730,48 +1647,27 @@ private struct BookmarkReaderDestination: View {
 
     private func load() async {
         guard isLoading, chapters.isEmpty else { return }
+        guard book.origin == "local" else {
+            errorMessage = "网络书籍已不再支持，无法恢复该书签。"
+            isLoading = false
+            return
+        }
         let loaded: [BookChapter]
-        var resolvedBook = book
-        if book.origin == "local" {
-            let targetBook = book
-            do {
-                loaded = try await Task.detached {
-                    try LocalBookService.live().loadChapters(book: targetBook).chapters
-                }.value
-            } catch {
-                errorMessage = error.localizedDescription
-                isLoading = false
-                return
-            }
-        } else {
-            guard let source else {
-                errorMessage = "书源已删除或未启用。"
-                isLoading = false
-                return
-            }
-            let coordinator = Self.chapterCoordinator()
-            let cached = await coordinator.storedChapters(bookURL: book.bookUrl)
-            if cached.isEmpty {
-                let report = await coordinator.refresh(book: book, source: source, persistDirectory: false)
-                if report.refreshed {
-                    if library.contains(book), !(await library.commitPreparedUpdate(requestedBook: book, report: report)) {
-                        errorMessage = "更新后的书籍保存失败，已保留原书籍和阅读位置。"
-                        isLoading = false
-                        return
-                    }
-                    resolvedBook = library.books.first(where: { $0.bookUrl == report.book.bookUrl }) ?? report.book
-                }
-                loaded = report.chapters
-                if loaded.isEmpty { errorMessage = report.diagnostics.first?.message ?? "目录加载失败。" }
-            } else {
-                loaded = cached
-            }
+        let targetBook = book
+        do {
+            loaded = try await Task.detached {
+                try LocalBookService.live().loadChapters(book: targetBook).chapters
+            }.value
+        } catch {
+            errorMessage = error.localizedDescription
+            isLoading = false
+            return
         }
         guard let target = targetIndex(in: loaded) else {
             isLoading = false
             return
         }
-        var restored = resolvedBook
+        var restored = book
         if restored.readConfig == nil { restored.readConfig = BookReadConfig() }
         restored.readConfig?.epubLocation = bookmark.epubLocation
         restored.durChapterIndex = target
@@ -1784,109 +1680,6 @@ private struct BookmarkReaderDestination: View {
 
     private func targetIndex(in chapters: [BookChapter]) -> Int? {
         bookmark.resolvedChapterIndex(in: chapters) ?? chapters.firstIndex(where: { !$0.isVolume })
-    }
-
-    private static func chapterCoordinator() -> BookUpdateCoordinator {
-        BookUpdateCoordinator(repository: AppBookChapterRepository.live())
-    }
-}
-
-private struct SearchScopeSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let sources: [BookSource]
-    let groups: [String]
-    @Binding var selectedGroups: Set<String>
-    @Binding var selectedSourceID: String?
-    @State private var mode = 0
-    @State private var sourceFilter = ""
-    @State private var filterIsPresented = false
-    @State private var workingGroups: Set<String>
-    @State private var workingSourceID: String?
-
-    init(
-        sources: [BookSource],
-        groups: [String],
-        selectedGroups: Binding<Set<String>>,
-        selectedSourceID: Binding<String?>
-    ) {
-        self.sources = sources
-        self.groups = groups
-        _selectedGroups = selectedGroups
-        _selectedSourceID = selectedSourceID
-        _workingGroups = State(initialValue: selectedGroups.wrappedValue)
-        _workingSourceID = State(initialValue: selectedSourceID.wrappedValue)
-        _mode = State(initialValue: selectedSourceID.wrappedValue == nil ? 0 : 1)
-    }
-
-    var body: some View {
-        ReadingNavigationStack {
-            List {
-                Picker("范围类型", selection: $mode) {
-                    Text("分组").tag(0)
-                    Text("书源").tag(1)
-                }
-                .pickerStyle(.segmented)
-
-                Button("全部书源") {
-                    selectedGroups.removeAll()
-                    selectedSourceID = nil
-                    dismiss()
-                }
-
-                if mode == 0 {
-                    ForEach(groups, id: \.self) { group in
-                        Button {
-                            workingSourceID = nil
-                            if !workingGroups.insert(group).inserted { workingGroups.remove(group) }
-                        } label: {
-                            HStack {
-                                Text(group).foregroundStyle(.primary)
-                                Spacer()
-                                if workingGroups.contains(group) { Image(systemName: "checkmark") }
-                            }
-                        }
-                    }
-                } else {
-                    ForEach(filteredSources) { source in
-                        Button {
-                            workingGroups.removeAll()
-                            workingSourceID = source.id
-                            filterIsPresented = false
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(source.bookSourceName).foregroundStyle(.primary)
-                                    Text(source.bookSourceUrl).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if workingSourceID == source.id { Image(systemName: "checkmark") }
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("分组或书源")
-            .navigationBarTitleDisplayMode(.inline)
-            .readingSearchable(text: $sourceFilter, isPresented: $filterIsPresented, prompt: "筛选书源")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("确定") {
-                        selectedGroups = workingGroups
-                        selectedSourceID = workingSourceID
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-
-    private var filteredSources: [BookSource] {
-        guard !sourceFilter.isEmpty else { return sources }
-        return sources.filter {
-            $0.bookSourceName.localizedCaseInsensitiveContains(sourceFilter)
-                || $0.bookSourceUrl.localizedCaseInsensitiveContains(sourceFilter)
-        }
     }
 }
 

@@ -92,34 +92,4 @@ struct LocalFileServiceTests {
         #expect(!FileManager.default.fileExists(atPath: result.url.path))
         #expect(FileManager.default.fileExists(atPath: source.path))
     }
-
-    @Test func cachedExportUsesDirectoryOrderAndMarksMissingChapters() async throws {
-        let root = try root()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let cache = ChapterContentCache(directory: root.appendingPathComponent("cache"))
-        let book = Book(bookUrl: "book", name: "书", author: "作者")
-        let chapters = (0..<3).map { BookChapter(url: "c\($0)", title: "第\($0 + 1)章", bookUrl: "book", index: $0) }
-        try await cache.save(.init(bookURL: "book", chapterURL: "c2", content: "第三章正文", supplementalContent: "补充"))
-        try await cache.save(.init(bookURL: "book", chapterURL: "c0", content: "第一章正文"))
-        let exporter = BookFileExporter(directory: root.appendingPathComponent("exports"), cache: cache)
-        let result = try await exporter.cachedBook(book, chapters: chapters.reversed())
-        let text = try String(contentsOf: result.url, encoding: .utf8)
-        #expect(result.cachedChapters == 2)
-        #expect(result.totalChapters == 3)
-        #expect(result.isPartial)
-        #expect(text.contains("第2章\n\n【本章尚未缓存】"))
-        #expect(text.contains("第三章正文\n补充"))
-        #expect(try #require(text.range(of: "第一章正文")).lowerBound < #require(text.range(of: "第三章正文")).lowerBound)
-    }
-
-    @Test func emptyCacheCannotProduceMisleadingEmptyBook() async throws {
-        let root = try root()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let exports = root.appendingPathComponent("exports")
-        let exporter = BookFileExporter(directory: exports, cache: ChapterContentCache(directory: root.appendingPathComponent("cache")))
-        let book = Book(bookUrl: "book", name: "书")
-        let chapter = BookChapter(url: "c", title: "第一章", bookUrl: "book", index: 0)
-        await #expect(throws: LocalFileError.emptyCache) { try await exporter.cachedBook(book, chapters: [chapter]) }
-        #expect(try FileManager.default.contentsOfDirectory(atPath: exports.path).isEmpty)
-    }
 }

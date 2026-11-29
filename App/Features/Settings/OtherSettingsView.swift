@@ -2,8 +2,6 @@ import SwiftUI
 import WebKit
 
 struct OtherSettingsView: View {
-    @AppStorage("auto_refresh") private var autoRefresh = false
-    @AppStorage("onlyUpdateRead") private var onlyUpdateRead = false
     @AppStorage("bookshelfSort") private var bookshelfSort = 0
     @AppStorage("defaultHomePage") private var defaultHomePage = "bookshelf"
     @State private var settings = ApplicationSettingsStore.shared.settings
@@ -22,11 +20,9 @@ struct OtherSettingsView: View {
             Section("启动与书架") {
                 Picker("启动页面", selection: $defaultHomePage) {
                     Text("书架").tag("bookshelf")
-                    Text("发现").tag("explore")
+                    Text("浏览器").tag("explore")
                     Text("设置").tag("settings")
                 }
-                Toggle("启动时更新书架", isOn: $autoRefresh)
-                Toggle("自动更新仅检查已读至最新章的书", isOn: $onlyUpdateRead).disabled(!autoRefresh)
                 Picker("默认书架排序", selection: $bookshelfSort) {
                     ForEach(BookshelfSort.allCases) { sort in Text(sort.title).tag(sort.rawValue) }
                 }
@@ -107,14 +103,14 @@ struct NetworkSettingsView: View {
                     .textInputAutocapitalization(.never).disableAutocorrection(true)
                     .accessibilityLabel("User-Agent")
             } header: { Text("默认 User-Agent") } footer: {
-                Text("书源或 RSS 单独设置的 UA 优先于此项。")
+                Text("用于应用内图片和规则网络请求。")
             }
             Section {
                 TextField("例如 http://127.0.0.1:7890", text: $settings.proxy)
                     .keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true)
                     .accessibilityLabel("全局代理")
             } header: { Text("全局代理") } footer: {
-                Text("支持 HTTP、HTTPS 和 SOCKS5 地址，不含账号密码。书源代理优先于全局代理；使用代理时由代理解析域名。")
+                Text("支持 HTTP、HTTPS 和 SOCKS5 地址，不含账号密码；使用代理时由代理解析域名。")
             }
             Section {
                 TextEditor(text: $settings.hosts)
@@ -126,22 +122,11 @@ struct NetworkSettingsView: View {
             }
             Section("连接") {
                 Picker("请求超时", selection: $settings.timeoutSeconds) {
-                    Text("跟随书源").tag(0)
+                    Text("默认").tag(0)
                     ForEach([5, 10, 15, 30, 60, 120, 180, 300], id: \.self) { Text("\($0) 秒").tag($0) }
                 }
-                Stepper("搜索并发数：\(settings.concurrentSources)", value: $settings.concurrentSources, in: 1...64)
-                Toggle("兼容无效证书的书源", isOn: $settings.ignoreCertificateErrors)
+                Toggle("兼容无效证书", isOn: $settings.ignoreCertificateErrors)
                 Text("证书兼容开启时允许自签名或过期证书；关闭后由系统验证 HTTPS 证书。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Section("章节缓存") {
-                Picker("容量上限", selection: $settings.chapterCacheMB) {
-                    ForEach([16, 32, 64, 128, 256, 512, 1024, 2048, 4096], id: \.self) {
-                        Text($0 >= 1024 ? "\($0 / 1024) GB" : "\($0) MB").tag($0)
-                    }
-                }
-                Stepper(settings.prefetchChapters == 0 ? "关闭章节预加载" : "预加载 \(settings.prefetchChapters) 章", value: $settings.prefetchChapters, in: 0...20)
-                Text("超出上限时清理最久未读取的章节；容量调整在保存时生效。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
@@ -171,8 +156,7 @@ struct NetworkSettingsView: View {
         do {
             settings.recordLog = ApplicationSettingsStore.shared.settings.recordLog
             try ApplicationSettingsStore.shared.save(settings)
-            try await ChapterContentCache.live().pruneIfNeeded()
-            DiagnosticLog.shared.record(category: "设置", message: "网络与缓存设置已保存")
+            DiagnosticLog.shared.record(category: "设置", message: "网络设置已保存")
             dismiss()
         } catch { errorMessage = error.localizedDescription }
     }

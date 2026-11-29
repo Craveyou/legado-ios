@@ -32,10 +32,10 @@ final class ReaderViewModel: ObservableObject {
     }
     @Published private(set) var imageBlocks: [ChapterContentBlock] = []
     var hasImageContent: Bool { imageBlocks.contains { if case .image = $0.content { return true }; return false } }
-    var imageSource: BookSource { source ?? BookSource(bookSourceUrl: book.origin, bookSourceName: book.originName) }
+    var imageSource: BookSource { BookSource(bookSourceUrl: book.origin, bookSourceName: book.originName) }
 
     private func updateImageBlocks() {
-        let allowBareURLs = source?.bookSourceType == 2 || source?.ruleContent?.imageStyle?.uppercased() == "FULL"
+        let allowBareURLs = book.readConfig?.imageStyle?.uppercased() == "FULL"
         guard allowBareURLs || content.range(of: "<img", options: .caseInsensitive) != nil
                 || content.range(of: "<mip-img", options: .caseInsensitive) != nil
                 || content.contains("://") else {
@@ -66,16 +66,12 @@ final class ReaderViewModel: ObservableObject {
 
     @Published private(set) var book: Book
     private(set) var chapters: [BookChapter]
-    private var source: BookSource?
     private let localService: LocalBookService
     private let sanitizer = ContentSanitizer()
-    private let contentCoordinator: ChapterContentCoordinator
     private var demoChapterContent: String?
     private var previousLoadedIndex: Int?
     private var continuationLoadedIndex: Int?
     @Published private(set) var scrollRetries: Set<Int> = []
-    private var sourceCacheNeedsInvalidation = false
-    private var pendingSourceContent: ChapterContentReport?
 
     func bookmarks(at position: Int, in bookmarks: [Bookmark], pageRange: NSRange? = nil) -> [Bookmark] {
         bookmarks.filter { bookmark in
@@ -139,7 +135,7 @@ final class ReaderViewModel: ObservableObject {
         let revision = scrollRevision
         scrollRetries.insert(index)
         defer { if revision == scrollRevision { scrollRetries.remove(index) } }
-        let value = await loadAdjacentChapter(chapters[index], rules: rules, forceRefresh: true)
+        let value = await loadAdjacentChapter(chapters[index], rules: rules)
         guard revision == scrollRevision, !Task.isCancelled,
               let slot = scrollChapters.firstIndex(where: { $0.id == index }) else { return }
         scrollChapters[slot] = .init(id: index, title: value.title, content: value.content, error: value.error)
@@ -181,25 +177,6 @@ final class ReaderViewModel: ObservableObject {
         scrollRetries = []
     }
 
-    init(
-        book: Book,
-        chapters: [BookChapter],
-        initialIndex: Int,
-        source: BookSource,
-        service: any ChapterContentLoading = NetworkBookService(),
-        cache: ChapterContentCache = .live()
-    ) {
-        let resolvedIndex = Self.validIndex(initialIndex, chapters: chapters)
-        self.book = book
-        self.chapters = chapters
-        currentIndex = resolvedIndex
-        self.source = source
-        localService = .init()
-        contentCoordinator = .init(loader: service, cache: cache)
-        requestedPosition = resolvedIndex == book.durChapterIndex ? max(book.durChapterPos, 0) : 0
-        title = chapters.indices.contains(resolvedIndex) ? chapters[resolvedIndex].title : book.name
-    }
-
     convenience init(demoBook book: Book, chapters: [BookChapter], initialIndex: Int, content: String) {
         self.init(book: book, chapters: chapters, initialIndex: initialIndex)
         self.content = content
@@ -212,16 +189,13 @@ final class ReaderViewModel: ObservableObject {
         book: Book,
         chapters: [BookChapter],
         initialIndex: Int,
-        localService: LocalBookService = .init(),
-        cache: ChapterContentCache = .live()
+        localService: LocalBookService = .init()
     ) {
         let resolvedIndex = Self.validIndex(initialIndex, chapters: chapters)
         self.book = book
         self.chapters = chapters
         currentIndex = resolvedIndex
-        source = nil
         self.localService = localService
-        contentCoordinator = .init(cache: cache)
         requestedPosition = resolvedIndex == book.durChapterIndex ? max(book.durChapterPos, 0) : 0
         title = chapters.indices.contains(resolvedIndex) ? chapters[resolvedIndex].title : book.name
     }
@@ -232,7 +206,6 @@ final class ReaderViewModel: ObservableObject {
     var canGoNext: Bool { navigationIndex(direction: 1) != nil }
     var hasPreviousWindow: Bool { previousLoadedIndex != nil }
     var hasContinuationWindow: Bool { continuationLoadedIndex != nil }
-    var canEditContent: Bool { source != nil }
     var usesReplaceRules: Bool { book.readConfig?.useReplaceRule ?? true }
     var usesParagraphResegmentation: Bool { book.readConfig?.reSegment ?? false }
     var currentChapterError: String? {
@@ -240,35 +213,13 @@ final class ReaderViewModel: ObservableObject {
               currentChapter?.isVolume != true else { return nil }
         return scrollChapters.first(where: { $0.id == currentIndex })?.error
             ?? diagnostics.first(where: { $0.severity == .error })?.message
-            ?? (source != nil && content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "当前书源没有返回正文。" : nil)
     }
 
-    func bookForSourceSwitch(position: Int) -> Book {
-        var current = book
-        current.durChapterIndex = currentIndex
-        current.durChapterTitle = currentChapter?.title
-        current.durChapterPos = max(position, 0)
-        current.totalChapterNum = chapters.count
-        return current
-    }
-
-    func applySourceSwitch(_ report: BookSourceSwitchReport, source: BookSource) {
-        book = report.book
-        chapters = report.chapters
-        self.source = source
-        demoChapterContent = nil
-        sourceCacheNeedsInvalidation = true
-        select(index: Self.validIndex(report.book.durChapterIndex, chapters: chapters), position: report.book.durChapterPos)
-        pendingSourceContent = report.verifiedContent
-    }
-
-    func load(rules: [ReplaceRule], forceRefresh: Bool = false, prefetchNextChapter: Bool = true) async {
+    func load(rules: [ReplaceRule], forceRefresh: Bool = false) async {
         guard (content.isEmpty || forceRefresh), !isLoading else { return }
         guard let chapter = currentChapter else { return }
-        let requestedIndex = currentIndex
         let requestedGeneration = chapterLoadGeneration
         if forceRefresh {
-            pendingSourceContent = nil
             clearContinuousReading()
             content = ""
             paragraphs = []
@@ -280,33 +231,11 @@ final class ReaderViewModel: ObservableObject {
             if requestedGeneration == chapterLoadGeneration { isLoading = false }
         }
         let report: ChapterContentReport
-        let fromCache: Bool
-        if sourceCacheNeedsInvalidation {
-            await contentCoordinator.invalidate(bookURL: book.bookUrl)
-            guard requestedGeneration == chapterLoadGeneration, !Task.isCancelled else { return }
-            sourceCacheNeedsInvalidation = false
-        }
         if let demoChapterContent {
-            fromCache = true
+            loadedFromCache = true
             report = .init(title: chapter.title, content: demoChapterContent)
-        } else if let verified = pendingSourceContent, let source, !forceRefresh {
-            pendingSourceContent = nil
-            fromCache = false
-            report = verified
-            await contentCoordinator.saveContent(verified, book: book, chapter: chapter, source: source)
-        } else if let source {
-            let nextURL = nextReadableChapter(after: requestedIndex)?.url
-            let result = await contentCoordinator.load(
-                book: book,
-                chapter: chapter,
-                source: source,
-                nextChapterURL: nextURL,
-                forceRefresh: forceRefresh
-            )
-            fromCache = result.loadedFromCache
-            report = result.report
         } else {
-            fromCache = false
+            loadedFromCache = false
             do {
                 report = try await Task.detached { [localService, book, chapter] in
                     try localService.loadContent(book: book, chapter: chapter)
@@ -330,8 +259,6 @@ final class ReaderViewModel: ObservableObject {
         // Processing suspends on a background task; a chapter switch may have
         // happened meanwhile, so never commit stale content.
         guard requestedGeneration == chapterLoadGeneration, !Task.isCancelled else { return }
-        loadedFromCache = fromCache
-        if prefetchNextChapter, !fromCache, let source { schedulePreload(after: requestedIndex, source: source) }
         hasLoadedCurrentChapter = true
         title = processed.title
         content = processed.content
@@ -389,8 +316,7 @@ final class ReaderViewModel: ObservableObject {
 
     private func loadAdjacentChapter(
         _ chapter: BookChapter,
-        rules: [ReplaceRule],
-        forceRefresh: Bool = false
+        rules: [ReplaceRule]
     ) async -> (title: String, content: String, error: String?) {
         let report: ChapterContentReport
         if let demoChapterContent {
@@ -400,14 +326,6 @@ final class ReaderViewModel: ObservableObject {
             }
             #endif
             report = .init(title: chapter.title, content: demoChapterContent)
-        } else if let source {
-            report = await contentCoordinator.load(
-                book: book,
-                chapter: chapter,
-                source: source,
-                nextChapterURL: nextReadableChapter(after: chapter.index)?.url,
-                forceRefresh: forceRefresh
-            ).report
         } else {
             do {
                 report = try await Task.detached { [localService, book, chapter] in
@@ -427,20 +345,7 @@ final class ReaderViewModel: ObservableObject {
             rules: usesReplaceRules ? rules : []
         )
         let error = (report.diagnostics + processed.diagnostics).first(where: { $0.severity == .error })?.message
-            ?? (processed.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && source != nil && !chapter.isVolume
-                ? "当前书源没有返回正文。" : nil)
         return (processed.title, processed.content, error)
-    }
-
-    func saveEditedContent(_ value: String) async throws {
-        guard let chapter = currentChapter, source != nil else { return }
-        try await contentCoordinator.saveEditedContent(book: book, chapter: chapter, title: title, content: value)
-        content = value
-        paragraphs = Self.makeParagraphs(value)
-        loadedFromCache = true
-        if let slot = scrollChapters.firstIndex(where: { $0.id == currentIndex }) {
-            scrollChapters[slot] = scrollChapterForCurrentContent()
-        }
     }
 
     @discardableResult
@@ -463,7 +368,6 @@ final class ReaderViewModel: ObservableObject {
 
     private func invalidateProcessedContent(position: Int?) {
         content = ""
-        pendingSourceContent = nil
         paragraphs = []
         diagnostics = []
         loadedFromCache = false
@@ -542,7 +446,6 @@ final class ReaderViewModel: ObservableObject {
     func select(index: Int, position: Int = 0) {
         guard chapters.indices.contains(index), !chapters[index].isVolume else { return }
         currentIndex = index
-        pendingSourceContent = nil
         title = chapters[index].title
         content = ""
         paragraphs = []
@@ -591,18 +494,6 @@ final class ReaderViewModel: ObservableObject {
             value += 1
         }
         return nil
-    }
-
-    private func schedulePreload(after index: Int, source: BookSource) {
-        let count = ApplicationSettingsStore.shared.settings.prefetchChapters
-        let jobs = ChapterCachePlanner.plan(chapters: chapters, startIndex: index + 1, limit: count)
-        guard index + 1 < chapters.count, !jobs.isEmpty else { return }
-        Task { [book, contentCoordinator] in
-            for job in jobs {
-                guard !Task.isCancelled else { return }
-                await contentCoordinator.prefetch(book: book, chapter: job.chapter, source: source, nextChapterURL: job.nextChapterURL)
-            }
-        }
     }
 
     /// Replace rules and paragraph resegmentation are CPU-heavy; run them off

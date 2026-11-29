@@ -101,8 +101,8 @@ struct ReplaceRuleEditorView: View {
             Section("作用范围") {
                 Toggle("章节标题", isOn: $rule.scopeTitle)
                 Toggle("正文", isOn: $rule.scopeContent)
-                ReadingTextField("限定书名或书源（留空为全部）", text: optional(\.scope), axis: .vertical)
-                ReadingTextField("排除书名或书源", text: optional(\.excludeScope), axis: .vertical)
+                ReadingTextField("限定书名或来源（留空为全部）", text: optional(\.scope), axis: .vertical)
+                ReadingTextField("排除书名或来源", text: optional(\.excludeScope), axis: .vertical)
             }
             Section("执行设置") {
                 HStack {
@@ -125,7 +125,7 @@ struct ReplaceRuleEditorView: View {
         Group {
             Section("测试上下文") {
                 TextField("书名（用于作用范围判断）", text: $testBook)
-                TextField("书源地址（用于作用范围判断）", text: $testSource).textInputAutocapitalization(.never)
+                TextField("来源地址（用于作用范围判断）", text: $testSource).textInputAutocapitalization(.never)
                 TextField("章节标题", text: $testTitle)
                 NavigationLink {
                     RuleCodeFieldView(title: "测试正文", path: "测试输入", text: $testContent)

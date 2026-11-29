@@ -2,51 +2,6 @@ import XCTest
 
 @MainActor
 final class RuleEditorUITests: XCTestCase {
-    func testOnlineSourceImportAndSearchPaginationReachReader() throws {
-        guard let fixture = ProcessInfo.processInfo.environment["LEGADO_SEARCH_FLOW_FIXTURE_URL"] else {
-            throw XCTSkip("Use LegadoSearchFlowUITests with scripts/fixtures/search-flow-server.py")
-        }
-        continueAfterFailure = false
-        var deepLink = URLComponents(string: "legado://import/importonline")!
-        deepLink.queryItems = [URLQueryItem(name: "src", value: fixture)]
-        let app = XCUIApplication()
-        app.launchArguments = ["-uiDemoTab", "search", "-uiLegacyCompatibility",
-                               "-themeMode", "1", "-precisionSearch", "0", "-pageAnim", "0",
-                               "-uiAutomationImportURL", deepLink.string!]
-        app.launch()
-        XCTAssertTrue(app.navigationBars["书源导入预检"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["搜索分页回归源"].exists)
-        // Re-running uses the same isolated simulator; unchanged existing
-        // sources are deliberately unselected by the real import review.
-        app.navigationBars["书源导入预检"].buttons["选择"].tap()
-        app.buttons["全选"].tap()
-        let importButton = app.navigationBars["书源导入预检"].buttons["导入"]
-        XCTAssertTrue(importButton.isEnabled)
-        importButton.tap()
-        let imported = expectation(for: NSPredicate { _, _ in
-            !app.navigationBars["书源导入预检"].exists
-        }, evaluatedWith: nil)
-        wait(for: [imported], timeout: 10)
-        if app.alerts.firstMatch.waitForExistence(timeout: 3) { app.alerts.buttons.firstMatch.tap() }
-        let search = app.textFields["书名或作者"]
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap()
-        // A fresh query prevents persisted search results masking pagination.
-        search.typeText("迁移回归\(UUID().uuidString.prefix(6))\n")
-        XCTAssertTrue(app.staticTexts["迁移回归第一页"].waitForExistence(timeout: 15))
-        // The last row is already visible while the other source is pending.
-        // Completion must recheck pagination without requiring it to reappear.
-        let second = app.staticTexts["迁移回归第二页"].firstMatch
-        XCTAssertTrue(second.waitForExistence(timeout: 20))
-        second.tap()
-        XCTAssertTrue(app.buttons["开始阅读"].waitForExistence(timeout: 15))
-        app.buttons["开始阅读"].tap()
-        let reader = app.textViews["reader.text"]
-        XCTAssertTrue(reader.waitForExistence(timeout: 15))
-        XCTAssertTrue((reader.value as? String ?? "").contains("这是搜索分页回归的合成正文"))
-        attach(app, name: "Online import, second search page, and chapter reading")
-    }
-
     func testBookshelfGroupSortingSettingsAndOrderEditorAreReachable() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -60,78 +15,11 @@ final class RuleEditorUITests: XCTestCase {
         app.buttons["书名"].tap()
         more.tap()
         app.buttons["本分组设置"].tap()
-        XCTAssertTrue(app.buttons["允许下拉更新"].exists)
-        XCTAssertTrue(app.buttons["仅更新已读至最新章的书"].exists)
         app.buttons["调整书籍顺序"].tap()
         XCTAssertTrue(app.navigationBars["调整书籍顺序"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["拖动调整自定义顺序。书籍的自定义顺序在各分组间共用。"].exists)
         app.buttons["完成"].tap()
         XCTAssertTrue(more.waitForExistence(timeout: 5))
-    }
-
-    func testRSSSearchSubmissionPaginationAndFavorites() throws {
-        guard let fixture = ProcessInfo.processInfo.environment["LEGADO_RSS_UI_FIXTURE_URL"] else {
-            throw XCTSkip("Set LEGADO_RSS_UI_FIXTURE_URL to the local RSS fixture source URL")
-        }
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-uiDemo", "-uiDemoTab", "rss", "-themeMode", "1"]
-        app.launch()
-        XCTAssertTrue(app.navigationBars["RSS"].waitForExistence(timeout: 20))
-        // Replace an existing source in this launch, so a cached navigation
-        // destination cannot silently keep using the previous content rules.
-        for url in [fixture + "?legacy=1", fixture] {
-            app.buttons["RSS操作"].tap()
-            app.buttons["URL或粘贴JSON"].tap()
-            let editor = app.textViews.firstMatch
-            XCTAssertTrue(editor.waitForExistence(timeout: 5))
-            editor.tap()
-            editor.typeText(url)
-            app.navigationBars["导入RSS源"].buttons["导入"].tap()
-            let dismissed = expectation(for: NSPredicate { _, _ in !app.navigationBars["导入RSS源"].exists }, evaluatedWith: nil)
-            wait(for: [dismissed], timeout: 10)
-        }
-        let source = app.staticTexts["RSS 全流程测试"]
-        XCTAssertTrue(source.waitForExistence(timeout: 10))
-        source.tap()
-        XCTAssertTrue(app.staticTexts["首页文章"].waitForExistence(timeout: 10))
-        let search = app.searchFields["源内搜索"]
-        if !search.exists { app.swipeDown() }
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
-        search.typeText("needle\n")
-        let result = app.staticTexts["搜索结果 needle 第1页"]
-        XCTAssertTrue(result.waitForExistence(timeout: 10))
-        let nextPage = app.buttons["加载下一页"]
-        let ready = expectation(for: NSPredicate { _, _ in nextPage.exists && nextPage.isEnabled }, evaluatedWith: nil)
-        wait(for: [ready], timeout: 10)
-        nextPage.tap()
-        XCTAssertTrue(app.staticTexts["搜索结果 needle 第2页"].waitForExistence(timeout: 10))
-        result.tap()
-        XCTAssertTrue(app.navigationBars["文章"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.webViews.staticTexts["第1次加载的订阅正文"].waitForExistence(timeout: 10))
-        app.buttons["阅读操作"].tap()
-        app.buttons["刷新"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["第2次加载的订阅正文"].waitForExistence(timeout: 10))
-        if app.buttons["取消收藏"].exists { app.buttons["取消收藏"].tap() }
-        XCTAssertTrue(app.buttons["收藏"].waitForExistence(timeout: 5))
-        app.buttons["收藏"].tap()
-        XCTAssertTrue(app.buttons["取消收藏"].waitForExistence(timeout: 5))
-        app.navigationBars["文章"].buttons.element(boundBy: 0).tap()
-        let cancelSearch = app.navigationBars["RSS 全流程测试"].buttons.matching(NSPredicate(
-            format: "label IN %@", ["Cancel", "取消", "Close", "关闭"]
-        )).firstMatch
-        if cancelSearch.exists { cancelSearch.tap() }
-        app.navigationBars["RSS 全流程测试"].buttons["RSS"].tap()
-        XCTAssertTrue(app.navigationBars["RSS"].waitForExistence(timeout: 5))
-        app.segmentedControls.buttons["收藏"].tap()
-        XCTAssertTrue(result.waitForExistence(timeout: 5))
-        attach(app, name: "RSS search article saved to favorites")
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(app.staticTexts["RSS 全流程测试"].waitForExistence(timeout: 10))
-        app.segmentedControls.buttons["收藏"].tap()
-        XCTAssertTrue(result.waitForExistence(timeout: 5))
     }
 
     func testBookshelfFilePickerImportsTXTAndEPUBAndDisablesJSON() throws {
@@ -256,108 +144,6 @@ final class RuleEditorUITests: XCTestCase {
         attach(app, name: "EPUB original layout after TOC navigation")
     }
 
-    func testJSONFilePickerOffersOpenAndImportsSelectedFiles() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-uiDemo", "-uiDemoTab", "sources"]
-        app.launch()
-        XCTAssertTrue(app.navigationBars["书源"].waitForExistence(timeout: 20))
-        app.buttons["更多"].firstMatch.tap()
-        app.buttons["从文件导入"].tap()
-        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"])).firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
-        cancel.tap()
-        let pickerClosed = expectation(for: NSPredicate { _, _ in
-            !cancel.exists && app.navigationBars["书源"].buttons["更多"].isHittable
-        }, evaluatedWith: nil)
-        wait(for: [pickerClosed], timeout: 10)
-        app.buttons["更多"].firstMatch.tap()
-        app.buttons["从文件导入"].tap()
-        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
-
-        let json = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "JSON-Source")).firstMatch
-        let fixtures = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "书源导入测试")).firstMatch
-        if !json.waitForExistence(timeout: 3) {
-            if !fixtures.exists {
-                let browse = app.buttons.matching(NSPredicate(format: "label IN %@", ["Browse", "浏览", "Locations", "位置"])).firstMatch
-                if browse.exists { browse.tap() }
-                if !fixtures.waitForExistence(timeout: 2) {
-                    let local = app.descendants(matching: .any).matching(NSPredicate(
-                        format: "label CONTAINS %@ OR label CONTAINS %@ OR label == %@", "我的 iPhone", "我的iPhone", "On My iPhone"
-                    )).firstMatch
-                    if !local.waitForExistence(timeout: 5) { print("[SourceFilePicker] \(app.debugDescription)") }
-                    XCTAssertTrue(local.exists)
-                    local.tap()
-                }
-            }
-            XCTAssertTrue(fixtures.waitForExistence(timeout: 10), "Run sh scripts/prepare-source-import-fixture.sh <simulator-UUID> before this test")
-            fixtures.tap()
-        }
-        XCTAssertTrue(json.waitForExistence(timeout: 10))
-        json.tap()
-        let uppercase = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "JSON-Uppercase")).firstMatch
-        XCTAssertTrue(uppercase.waitForExistence(timeout: 5))
-        uppercase.tap()
-        let open = app.buttons.matching(NSPredicate(format: "label IN %@", ["Open", "打开", "Import", "导入"])).firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 5))
-        XCTAssertTrue(open.isEnabled)
-        attach(app, name: "JSON files selected with Open available")
-        open.tap()
-
-        let reviewAppeared = app.navigationBars["书源导入预检"].waitForExistence(timeout: 15)
-        if !reviewAppeared {
-            print("[SourceFilePickerAfterOpen] \(app.debugDescription)")
-            attach(app, name: "File picker after Open")
-        }
-        XCTAssertTrue(reviewAppeared)
-        XCTAssertTrue(app.buttons["导入"].isEnabled)
-        attach(app, name: "JSON import review after file picker dismissal")
-        app.buttons["导入"].tap()
-        if app.alerts.firstMatch.waitForExistence(timeout: 5) { app.alerts.buttons["好"].tap() }
-        XCTAssertTrue(app.staticTexts["文件导入 JSON 测试"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["文件导入大写扩展名测试"].exists)
-    }
-
-    func testSourceFormJSONSwitchKeepsHighlightedTextAndSaves() throws {
-        try exerciseSourceEditor(usesLegacyUI: false)
-    }
-
-    func testLegacySourceFormJSONSwitchKeepsHighlightedTextAndSaves() throws {
-        try exerciseSourceEditor(usesLegacyUI: true)
-    }
-
-    private func exerciseSourceEditor(usesLegacyUI: Bool) throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-uiDemo", "-uiDemoTab", "sources"]
-        if usesLegacyUI { app.launchArguments.append("-uiLegacyCompatibility") }
-        app.launch()
-        XCTAssertTrue(app.navigationBars["书源"].waitForExistence(timeout: 20))
-        app.buttons["更多"].firstMatch.tap()
-        app.buttons["新建书源"].tap()
-        XCTAssertTrue(app.navigationBars["新建书源"].waitForExistence(timeout: 10))
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "书源名称")).firstMatch.tap()
-        let editor = app.textViews["syntaxCodeEditor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        editor.tap(); editor.typeText("UI Source")
-        attach(app, name: "Typed source name")
-        XCTAssertEqual(editor.value as? String, "UI Source")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "书源地址")).firstMatch.tap()
-        editor.tap(); editor.typeText("https://ui-editor.test")
-        XCTAssertEqual(editor.value as? String, "https://ui-editor.test")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.segmentedControls.buttons["JSON"].tap()
-        attach(app, name: "Source JSON editor")
-        let json = editor.value as? String ?? ""
-        XCTAssertTrue(json.contains("UI Source"), "Actual JSON: \(json)")
-        XCTAssertTrue(json.contains("https://ui-editor.test"), "Actual JSON: \(json)")
-        app.segmentedControls.buttons["字段编辑"].tap()
-        app.buttons["保存"].tap()
-        if app.alerts.firstMatch.waitForExistence(timeout: 5) { app.alerts.buttons["好"].tap() }
-        XCTAssertTrue(app.staticTexts["UI Source"].waitForExistence(timeout: 10))
-    }
-
     func testPurificationDraftRunsThroughReaderPipeline() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -381,30 +167,23 @@ final class RuleEditorUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["UI Rule"].exists)
     }
 
-    func testLegacySearchSubmitsAndFiltersSources() throws {
+    func testPurificationTextImportAddsRule() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-uiDemo", "-uiDemoTab", "search", "-uiLegacyCompatibility"]
+        app.launchArguments = ["-uiDemo", "-uiDemoTab", "settings", "-uiDemoRules"]
         app.launch()
-        let search = app.textFields["书名或作者"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
-        app.buttons["搜索选项"].tap()
-        app.buttons["分组或书源"].tap()
-        XCTAssertTrue(app.navigationBars["分组或书源"].waitForExistence(timeout: 10))
-        app.segmentedControls.buttons["书源"].tap()
-        let filter = app.textFields["筛选书源"]
-        XCTAssertTrue(filter.waitForExistence(timeout: 5))
-        filter.tap()
-        filter.typeText("no-match")
-        XCTAssertFalse(app.staticTexts["经典文学馆"].exists)
-        app.navigationBars["分组或书源"].buttons["取消"].tap()
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
-        search.typeText("legacy-probe\n")
-        XCTAssertTrue(app.buttons["修改关键词"].waitForExistence(timeout: 30))
-        app.buttons["修改关键词"].tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        attach(app, name: "Legacy search after keyboard submission")
+        XCTAssertTrue(app.navigationBars["净化规则"].waitForExistence(timeout: 20))
+        app.buttons["更多"].tap()
+        app.buttons["URL 或粘贴 JSON"].tap()
+        let editor = app.textViews["syntaxCodeEditor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap()
+        editor.typeText(#"{"id":91,"name":"UI Imported Rule","pattern":"广告","replacement":""}"#)
+        app.navigationBars["导入净化规则"].buttons["导入"].tap()
+        XCTAssertTrue(app.alerts["净化规则已导入"].waitForExistence(timeout: 10))
+        app.alerts["净化规则已导入"].buttons["好"].tap()
+        XCTAssertTrue(app.staticTexts["UI Imported Rule"].waitForExistence(timeout: 5))
+        attach(app, name: "Purification JSON import")
     }
 
     func testLegacyAboutCanPresentSystemShareSheet() throws {

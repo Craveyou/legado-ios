@@ -3,19 +3,6 @@ import XCTest
 
 @MainActor
 final class DarkModeUITests: XCTestCase {
-    func testPrimaryActionsKeepDarkFillInBothAppearances() throws {
-        continueAfterFailure = false
-        for theme in ["2", "1"] {
-            let app = launch(["-uiDemoBookDetail", "-themeMode", theme])
-            let read = app.buttons.matching(NSPredicate(format: "label IN %@", ["开始阅读", "继续阅读"])).firstMatch
-            XCTAssertTrue(read.waitForExistence(timeout: 20))
-            XCTAssertTrue(read.isEnabled)
-            try assertReadableDarkFill(read, in: app)
-            attach(app, name: "Book detail theme \(theme)")
-            app.terminate()
-        }
-    }
-
     func testNightReaderSelectionsKeepDarkFillAndReadableLabels() throws {
         continueAfterFailure = false
         let app = launch([
@@ -41,44 +28,37 @@ final class DarkModeUITests: XCTestCase {
         attach(app, name: "Night reader animation selection")
     }
 
-    func testDarkAppearanceAcrossTabsAndPresentedEditors() throws {
+    func testDarkAppearanceAcrossTabsAndPresentedRuleEditor() throws {
         continueAfterFailure = false
         let app = launch(["-themeMode", "2"])
         XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 20))
-        for (tab, heading) in [("书架", "阅读，让时间有了形状"), ("发现", "下一本好书，在这里遇见"),
-                               ("本地", "漫画"), ("NAS", "网络存储，随处阅读"),
+        for (tab, heading) in [("书架", "阅读，让时间有了形状"), ("浏览器", "网页浏览与油猴脚本"),
+                               ("合集", "本地漫画 / 整理 / 短剧，集中入口"), ("NAS", "网络存储，随处阅读"),
                                ("我的", "按照你的方式阅读")] {
             app.tabBars.buttons[tab].tap()
             XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5))
             attach(app, name: "Dark tab \(tab)")
         }
-        app.buttons["profile.globe"].tap()
-        XCTAssertTrue(app.navigationBars["书源"].waitForExistence(timeout: 10))
-        attach(app, name: "Dark source library")
+        let rules = app.buttons["profile.text.badge.checkmark"]
+        scrollTo(rules, in: app)
+        rules.tap()
+        XCTAssertTrue(app.navigationBars["净化规则"].waitForExistence(timeout: 10))
+        attach(app, name: "Dark replace rule library")
         app.buttons["更多"].firstMatch.tap()
-        app.buttons["新建书源"].tap()
-        XCTAssertTrue(app.navigationBars["新建书源"].waitForExistence(timeout: 10))
-        let basic = app.buttons["基础"]
-        try assertReadableDarkFill(basic, in: app)
-        let login = app.buttons["登录"]
-        login.tap()
-        try assertReadableDarkFill(login, in: app)
-        attach(app, name: "Dark source category selection")
-        attach(app, name: "Dark presented source editor")
-        app.segmentedControls.buttons["JSON"].tap()
+        app.buttons["新建规则"].tap()
+        let pattern = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "匹配内容")).firstMatch
+        XCTAssertTrue(pattern.waitForExistence(timeout: 10))
+        pattern.tap()
         XCTAssertTrue(app.textViews["syntaxCodeEditor"].waitForExistence(timeout: 5))
-        attach(app, name: "Dark JSON editor")
+        attach(app, name: "Dark replace rule code editor")
         app.textViews["syntaxCodeEditor"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         attach(app, name: "Dark editor keyboard and accessory toolbar")
         let visibleKeyboard = app.keyboards.firstMatch.frame.intersection(app.frame)
         if !visibleKeyboard.isNull && visibleKeyboard.width > 20 && visibleKeyboard.height > 20 {
             let keyboard = try luminances(app.keyboards.firstMatch, in: app)
-                // System keycaps vary by iOS version and input language. The
-                // lower quartile samples the background, while the median can
-                // land on the lighter keycaps of a correctly dark keyboard.
-                XCTAssertLessThan(keyboard[keyboard.count / 4], 0.15,
-                                  "System keyboard background should follow dark appearance")
+            XCTAssertLessThan(keyboard[keyboard.count / 4], 0.15,
+                              "System keyboard background should follow dark appearance")
         }
         let accessory = app.buttons["syntaxCodeEditor.done"]
         XCTAssertTrue(accessory.exists && accessory.isHittable)
@@ -95,10 +75,8 @@ final class DarkModeUITests: XCTestCase {
         let app = launch(["-uiDemoTab", "settings", "-themeMode", "2"])
         let routes: [(String, String, String?)] = [
             ("textformat.size", "阅读设置", nil),
-            ("waveform", "在线朗读引擎", "新建"),
             ("bookmark", "书签", nil),
             ("clock", "阅读记录", nil),
-            ("link", "规则订阅", "新建"),
             ("text.badge.checkmark", "净化规则", "新建规则"),
             ("list.bullet.rectangle", "TXT目录规则", "新建"),
             ("folder", "文件管理", nil),
@@ -122,7 +100,7 @@ final class DarkModeUITests: XCTestCase {
                 app.buttons["取消"].tap()
             }
             if title == "其他设置" {
-                for (entry, destination) in [("网络与缓存设置", "网络与缓存"), ("章节缓存管理", "缓存管理"), ("日志与诊断", "日志与诊断")] {
+                for (entry, destination) in [("网络与缓存设置", "网络与缓存"), ("日志与诊断", "日志与诊断")] {
                     let link = app.buttons[entry]
                     scrollTo(link, in: app)
                     link.tap()
@@ -142,65 +120,6 @@ final class DarkModeUITests: XCTestCase {
             app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
             XCTAssertTrue(app.scrollViews["profile.scroll"].waitForExistence(timeout: 5))
         }
-    }
-
-    func testDarkSearchFiltersAndSourceImportSheets() throws {
-        continueAfterFailure = false
-        let app = launch(["-uiDemoTab", "search", "-themeMode", "2", "-uiAutomationSearch", "深色外观检查"])
-        let cancelSearch = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
-        if cancelSearch.waitForExistence(timeout: 3) { cancelSearch.tap() }
-        XCTAssertTrue(app.buttons["search.options"].waitForExistence(timeout: 10))
-        app.buttons["search.options"].tap()
-        app.buttons["分组或书源"].tap()
-        XCTAssertTrue(app.navigationBars["分组或书源"].waitForExistence(timeout: 5))
-        try captureDarkPage(app, name: "Search group filter")
-        app.segmentedControls.buttons["书源"].tap()
-        try captureDarkPage(app, name: "Search source filter")
-        app.buttons["取消"].tap()
-        app.terminate()
-
-        app.launchArguments = ["-uiDemo", "-uiDemoTab", "sources", "-themeMode", "2"]
-        app.launch()
-        XCTAssertTrue(app.navigationBars["书源"].waitForExistence(timeout: 10))
-        app.buttons["排序"].tap()
-        XCTAssertTrue(app.buttons["倒序"].waitForExistence(timeout: 5))
-        try assertReadableDarkFill(app.buttons["倒序"], in: app)
-        attach(app, name: "Source sorting menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
-        app.buttons["更多"].firstMatch.tap()
-        app.buttons["URL 或粘贴 JSON"].tap()
-        XCTAssertTrue(app.buttons["取消"].waitForExistence(timeout: 5))
-        try captureDarkPage(app, name: "Source text import")
-    }
-
-    func testDarkRSSAndBlackPhotoViewerInLightAppearance() throws {
-        continueAfterFailure = false
-        let app = launch(["-uiDemoTab", "rss", "-themeMode", "2"])
-        XCTAssertTrue(app.navigationBars["RSS"].waitForExistence(timeout: 10))
-        for tab in ["订阅", "收藏", "记录"] {
-            app.segmentedControls.buttons[tab].tap()
-            try captureDarkPage(app, name: "RSS \(tab)")
-        }
-        app.segmentedControls.buttons["订阅"].tap()
-        app.buttons["RSS操作"].tap()
-        app.buttons["新建RSS源"].tap()
-        XCTAssertTrue(app.navigationBars["新建RSS源"].waitForExistence(timeout: 5))
-        try captureDarkPage(app, name: "RSS source editor")
-        app.terminate()
-
-        app.launchArguments = ["-uiDemo", "-uiDemoTab", "rss-photo", "-themeMode", "1"]
-        app.launch()
-        XCTAssertTrue(app.alerts["图片"].waitForExistence(timeout: 10))
-        app.alerts["图片"].buttons["好"].tap()
-        let error = app.staticTexts["图片加载失败"]
-        XCTAssertTrue(error.waitForExistence(timeout: 5))
-        try assertReadableDarkFill(error, in: app)
-        let done = app.navigationBars.buttons["完成"]
-        XCTAssertTrue(done.exists && done.isEnabled)
-        attach(app, name: "Photo viewer navigation and content")
-        let toolbar = try luminances(done, in: app)
-        XCTAssertGreaterThanOrEqual((toolbar[toolbar.count * 98 / 100] + 0.05) / (toolbar[toolbar.count * 2 / 100] + 0.05), 4.5)
-        attach(app, name: "Readable photo error on black canvas")
     }
 
     func testNightReaderMenusAndSettings() throws {

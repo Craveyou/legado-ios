@@ -115,15 +115,11 @@ public struct BookSource: Codable, Hashable, Identifiable, Sendable {
         customButton = try values.decodeLossyBool(forKey: .customButton) ?? false
         if case .object(var raw) = try JSONValue(from: decoder) {
             for key in CodingKeys.allCases {
-                if BookSourceEditorDocument.ruleKeys.contains(key.rawValue) {
-                    var nested: [String: JSONValue] = [:]
+                if ["ruleExplore", "ruleSearch", "ruleBookInfo", "ruleToc", "ruleContent", "ruleReview"].contains(key.rawValue) {
                     var value = raw[key.rawValue]
                     if case .string(let text) = value { value = try? JSONValue.decode(data: Data(text.utf8)) }
-                    if case .object(let object) = value { nested = object }
-                    for field in BookSourceEditorSchema.sections.flatMap(\.fields) where field.path.hasPrefix(key.rawValue + ".") {
-                        nested.removeValue(forKey: String(field.path.split(separator: ".")[1]))
-                    }
-                    raw[key.rawValue] = nested.isEmpty ? nil : .object(nested)
+                    if case .object = value { raw[key.rawValue] = value }
+                    else { raw.removeValue(forKey: key.rawValue) }
                 } else { raw.removeValue(forKey: key.rawValue) }
             }
             additionalFields = raw

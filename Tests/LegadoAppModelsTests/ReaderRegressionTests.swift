@@ -5,227 +5,50 @@ import LegadoCore
 
 @MainActor
 struct ReaderRegressionTests {
-    @Test func resegmentationKeepsCachedImagesAcrossCurrentAdjacentAndContinuousContent() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var book = Book(bookUrl: "book", name: "书", origin: "source")
+    @Test func resegmentationKeepsImagesAcrossCurrentAndAdjacentContent() async {
+        var book = Book(bookUrl: "demo://images", name: "书", origin: "local")
         book.readConfig = BookReadConfig()
         book.readConfig?.reSegment = true
         let image = #"<img src="https://images.test/formula~large.png?key=one&amp;size=2">"#
         let input = "图片前正文。\n" + image + "\n图片后正文。"
-        let chapters = (0..<3).map { BookChapter(url: "chapter\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
-        let cache = ChapterContentCache(directory: directory)
-        for chapter in chapters {
-            try await cache.save(.init(bookURL: book.bookUrl, chapterURL: chapter.url, content: input, sourceID: book.origin))
-        }
-        let model = ReaderViewModel(book: book, chapters: chapters, initialIndex: 1,
-            source: .init(bookSourceUrl: book.origin, bookSourceName: "源"), service: SourceAwareReaderLoader(), cache: cache)
+        let chapters = (0..<3).map { BookChapter(url: "demo://chapter/\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
+        let model = ReaderViewModel(demoBook: book, chapters: chapters, initialIndex: 1, content: input)
 
-        await model.load(rules: [], prefetchNextChapter: false)
+        await model.load(rules: [], forceRefresh: true)
         #expect(model.content.contains(image))
         await model.loadAdjacentChapters(rules: [])
         #expect(model.previousContent.contains(image))
         #expect(model.continuationContent.contains(image))
         await model.prepareContinuousReading(rules: [])
-        #expect(model.scrollChapters.allSatisfy { $0.content.contains(image) })
-        #expect(try await cache.load(bookURL: book.bookUrl, chapterURL: chapters[1].url)?.content == input)
+        #expect(model.scrollChapters.isEmpty)
     }
 
-    @Test func resegmentationUsesOriginalCacheAcrossReaderWindowsAndSpeechAndCanBeDisabled() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let book = Book(bookUrl: "book", name: "书", origin: "source")
-        let chapters = (0..<3).map { BookChapter(url: "chapter\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
-        let cache = ChapterContentCache(directory: directory)
-        let loader = ResegmentationReaderLoader()
-        let model = ReaderViewModel(book: book, chapters: chapters, initialIndex: 1,
-                                    source: .init(bookSourceUrl: "source", bookSourceName: "源"), service: loader, cache: cache)
-        await model.load(rules: [], prefetchNextChapter: false)
-        #expect(model.content == ResegmentationReaderLoader.original)
+    @Test func resegmentationAcrossReaderWindowsCanBeDisabled() async throws {
+        let original = "这是错\n误断开的正文。\n下一段。"
+        let processed = "这是错误断开的正文。\n下一段。"
+        let book = Book(bookUrl: "demo://resegmentation", name: "书", origin: "local")
+        let chapters = (0..<3).map { BookChapter(url: "demo://chapter/\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
+        let model = ReaderViewModel(demoBook: book, chapters: chapters, initialIndex: 1, content: original)
         let generation = model.chapterLoadGeneration
         let updated = model.toggleParagraphResegmentation(position: 5)
         #expect(updated.readConfig?.reSegment == true)
         #expect(try JSONDecoder().decode(Book.self, from: JSONEncoder().encode(updated)).readConfig?.reSegment == true)
         #expect(model.chapterLoadGeneration > generation)
         #expect(model.requestedPosition == 5)
-        await model.load(rules: [], prefetchNextChapter: false)
+
+        await model.load(rules: [])
         #expect(model.loadedFromCache)
-        #expect(model.content == ResegmentationReaderLoader.processed)
+        #expect(model.content == processed)
         await model.loadAdjacentChapters(rules: [])
-        #expect(model.previousContent == ResegmentationReaderLoader.processed)
-        #expect(model.continuationContent == ResegmentationReaderLoader.processed)
-        #expect(await model.nextSpeechContent(rules: []) == ResegmentationReaderLoader.processed)
+        #expect(model.previousContent == processed)
+        #expect(model.continuationContent == processed)
         await model.prepareContinuousReading(rules: [])
-        #expect(model.scrollChapters.allSatisfy { $0.content == ResegmentationReaderLoader.processed })
-        #expect(try await cache.load(bookURL: book.bookUrl, chapterURL: chapters[1].url)?.content == ResegmentationReaderLoader.original)
+        #expect(model.scrollChapters.allSatisfy { $0.content == processed })
+
         model.toggleParagraphResegmentation()
         #expect(model.scrollChapters.isEmpty)
-        await model.load(rules: [], prefetchNextChapter: false)
-        #expect(model.content == ResegmentationReaderLoader.original)
-        #expect(await loader.calls == 3)
-    }
-
-    @Test func partialContentKeepsFailureVisibleAcrossContinuousChapters() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let book = Book(bookUrl: "book", name: "书", origin: "source")
-        let chapters = (0..<3).map { BookChapter(url: "chapter\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
-        let loader = RecoveringReaderLoader(partialBody: "只有第一页")
-        let model = ReaderViewModel(book: book, chapters: chapters, initialIndex: 0,
-                                    source: .init(bookSourceUrl: "source", bookSourceName: "源"), service: loader,
-                                    cache: .init(directory: directory))
-        await model.load(rules: [], prefetchNextChapter: false)
-        #expect(model.content == "只有第一页")
-        #expect(model.currentChapterError != nil)
-        await model.prepareContinuousReading(rules: [])
-        #expect(model.scrollChapters.allSatisfy { $0.error != nil })
-        model.updateContinuousPosition(chapter: 1)
-        #expect(model.currentChapterError != nil)
-        await loader.recover()
-        await model.retryContinuousChapter(index: 1, rules: [])
-        #expect(model.currentChapterError == nil)
-        #expect(model.content == "恢复正文1")
-    }
-
-    @Test func togglingPurificationInvalidatesInFlightLoadAndKeepsNewSettings() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let book = Book(bookUrl: "book", name: "书", origin: "source")
-        let chapter = BookChapter(url: "chapter", title: "第一章", bookUrl: book.bookUrl, index: 0)
-        let loader = PurificationRaceLoader()
-        let model = ReaderViewModel(book: book, chapters: [chapter], initialIndex: 0,
-                                    source: .init(bookSourceUrl: "source", bookSourceName: "源"), service: loader,
-                                    cache: .init(directory: directory))
-        let rule = ReplaceRule(id: 1, name: "净化", pattern: "广告", replacement: "")
-        let oldLoad = Task { await model.load(rules: [rule], prefetchNextChapter: false) }
-        await loader.waitForRequest()
-        let generation = model.chapterLoadGeneration
-
-        model.toggleReplaceRules()
-        #expect(model.chapterLoadGeneration > generation)
-        #expect(!model.isLoading)
-        await model.load(rules: [rule], prefetchNextChapter: false)
-        await loader.finish()
-        await oldLoad.value
-
-        #expect(!model.usesReplaceRules)
-        #expect(model.content == "广告新正文")
-    }
-
-    @Test func failedContinuousChapterPreservesReasonAndRetryFetchesFreshBody() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = ChapterContentCache(directory: directory)
-        let loader = RecoveringReaderLoader()
-        let book = Book(bookUrl: "book", name: "书", origin: "source")
-        let chapters = (0..<3).map { BookChapter(url: "chapter\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
-        let model = ReaderViewModel(book: book, chapters: chapters, initialIndex: 0,
-                                    source: .init(bookSourceUrl: book.origin, bookSourceName: "源"), service: loader, cache: cache)
-        await model.load(rules: [], prefetchNextChapter: false)
-        #expect(model.currentChapterError == "HTTP 403：正文访问失败")
-        await model.prepareContinuousReading(rules: [])
-        #expect(model.scrollChapters.allSatisfy { $0.error == "HTTP 403：正文访问失败" })
-        model.updateContinuousPosition(chapter: 1)
-        #expect(model.currentChapterError == "HTTP 403：正文访问失败")
-        let revision = model.scrollRevision
-        try await cache.save(.init(bookURL: book.bookUrl, chapterURL: chapters[1].url, content: "旧缓存正文", sourceID: book.origin))
-        await loader.recover()
-        await model.retryContinuousChapter(index: 1, rules: [])
-        #expect(model.currentChapterError == nil)
-        #expect(model.content == "恢复正文1")
-        #expect(model.scrollChapters.first(where: { $0.id == 1 })?.error == nil)
-        #expect(model.currentIndex == 1)
-        #expect(model.scrollRevision == revision)
-        #expect(model.scrollRetries.isEmpty)
-    }
-
-    @Test func switchedReaderUsesVerifiedBodyWithoutRepeatingTheRequestAndCachesIt() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = ChapterContentCache(directory: directory)
-        let loader = RecoveringReaderLoader()
-        let book = Book(bookUrl: "book", name: "书", origin: "old")
-        let chapters = [BookChapter(url: "chapter", title: "第一章", bookUrl: book.bookUrl, index: 0)]
-        let model = ReaderViewModel(book: book, chapters: chapters, initialIndex: 0,
-                                    source: .init(bookSourceUrl: "old", bookSourceName: "旧源"), service: loader, cache: cache)
-        var replacement = book
-        replacement.origin = "new"
-        replacement.durChapterPos = 2
-        model.applySourceSwitch(.init(book: replacement, chapters: chapters, exactChapterMatch: true,
-                                      verifiedContent: .init(content: "已验证的正文")),
-                                source: .init(bookSourceUrl: "new", bookSourceName: "新源"))
-        await model.load(rules: [], prefetchNextChapter: false)
-        #expect(model.content == "已验证的正文")
-        #expect(model.currentChapterError == nil)
-        #expect(model.requestedPosition == 2)
-        #expect(await loader.calls == 0)
-        let cached = try #require(try await cache.load(bookURL: book.bookUrl, chapterURL: chapters[0].url))
-        #expect(cached.content == "已验证的正文")
-        #expect(cached.sourceID == "new")
-    }
-
-    @Test func sameURLSourceSwitchFetchesReplacementInsteadOfOldCachedBody() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = ChapterContentCache(directory: directory)
-        let book = Book(bookUrl: "shared-book", name: "书", origin: "old-source")
-        let chapters = (0..<2).map { BookChapter(url: "shared-\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
-        let model = ReaderViewModel(book: book, chapters: chapters, initialIndex: 0,
-                                    source: .init(bookSourceUrl: "old-source", bookSourceName: "旧源"),
-                                    service: SourceAwareReaderLoader(), cache: cache)
-        await model.load(rules: [], prefetchNextChapter: false)
-        await model.prepareContinuousReading(rules: [])
-        #expect(model.content == "old-source正文0")
-        var replacement = book
-        replacement.origin = "new-source"
-        model.applySourceSwitch(.init(book: replacement, chapters: chapters, exactChapterMatch: true),
-                                source: .init(bookSourceUrl: "new-source", bookSourceName: "新源"))
-        await model.load(rules: [], prefetchNextChapter: false)
-        #expect(model.content == "new-source正文0")
-        #expect(!model.loadedFromCache)
-        await model.prepareContinuousReading(rules: [])
-        #expect(model.scrollChapters.allSatisfy { $0.content.contains("new-source") })
-        try await cache.save(.init(bookURL: book.bookUrl, chapterURL: chapters[1].url,
-                                   content: "迟到的旧源缓存", sourceID: "old-source"))
-        model.select(index: 1)
-        await model.load(rules: [], prefetchNextChapter: false)
-        #expect(model.content == "new-source正文1")
-        #expect(!model.loadedFromCache)
-    }
-
-    @Test func sourceSwitchReplacesDirectoryBodyAndScrollWindowAtMappedPosition() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let oldBook = Book(bookUrl: "old-book", name: "书", origin: "old-source")
-        let oldChapters = (0..<3).map { BookChapter(url: "old-\($0)", title: "旧\($0)", bookUrl: oldBook.bookUrl, index: $0) }
-        let model = ReaderViewModel(book: oldBook, chapters: oldChapters, initialIndex: 0,
-                                    source: .init(bookSourceUrl: "old-source", bookSourceName: "旧源"),
-                                    service: SourceAwareReaderLoader(), cache: .init(directory: directory))
-        await model.load(rules: [], prefetchNextChapter: false)
-        await model.prepareContinuousReading(rules: [])
-        model.updateContinuousPosition(chapter: 1)
-        let current = model.bookForSourceSwitch(position: 4)
-        #expect(current.durChapterIndex == 1)
-        #expect(current.durChapterTitle == "旧1")
-        #expect(current.durChapterPos == 4)
-        let generation = model.chapterLoadGeneration
-        var newBook = Book(bookUrl: "new-book", name: "书", origin: "new-source")
-        newBook.durChapterIndex = 2
-        newBook.durChapterPos = 4
-        let newChapters = (0..<4).map { BookChapter(url: "new-\($0)", title: "新\($0)", bookUrl: newBook.bookUrl, index: $0) }
-        model.applySourceSwitch(.init(book: newBook, chapters: newChapters, exactChapterMatch: true),
-                                source: .init(bookSourceUrl: "new-source", bookSourceName: "新源"))
-        #expect(model.book.origin == "new-source")
-        #expect(model.chapters == newChapters)
-        #expect(model.currentIndex == 2)
-        #expect(model.requestedPosition == 4)
-        #expect(model.content.isEmpty)
-        #expect(model.scrollChapters.isEmpty)
-        #expect(model.chapterLoadGeneration > generation)
-        await model.load(rules: [], prefetchNextChapter: false)
-        #expect(model.content == "new-source正文2")
-        await model.prepareContinuousReading(rules: [])
-        #expect(model.scrollChapters.allSatisfy { $0.content.contains("new-source") })
+        await model.load(rules: [])
+        #expect(model.content == original)
     }
 
     @Test func localBookshelfLoadProvidesBookAndDirectory() async throws {
@@ -235,14 +58,26 @@ struct ReaderRegressionTests {
         let file = directory.appending(path: "本地书.txt")
         try "第一章 开始\n正文\n第二章 继续\n后续正文".write(to: file, atomically: true, encoding: .utf8)
         let imported = try LocalBookService().importTextFile(at: file, into: directory.appending(path: "books"))
-        let model = BookshelfReadViewModel(updateCoordinator: .init(repository: InMemoryBookChapterRepository()))
+        let model = BookshelfReadViewModel()
 
-        await model.load(book: imported.book, source: nil)
+        await model.load(book: imported.book)
 
         #expect(!model.chapters.isEmpty)
         #expect(model.resolvedBook == imported.book)
         #expect(!model.isLoading)
         #expect(model.errorMessage == nil)
+    }
+
+    @Test func nonLocalBookshelfLoadReportsUnsupportedBook() async {
+        let book = Book(bookUrl: "https://source.test/book", name: "网络书", origin: "source")
+        let model = BookshelfReadViewModel()
+
+        await model.load(book: book)
+
+        #expect(model.chapters.isEmpty)
+        #expect(model.resolvedBook == nil)
+        #expect(!model.isLoading)
+        #expect(model.errorMessage?.contains("网络书籍已不再支持") == true)
     }
 
     @Test func selectingSameChapterRestartsLoadAtRequestedPosition() async {
@@ -396,7 +231,7 @@ struct ReaderRegressionTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appending(path: "retry.txt")
         try "原始正文".write(to: file, atomically: true, encoding: .utf8)
-        var book = Book(bookUrl: file.absoluteString, name: "书")
+        var book = Book(bookUrl: file.absoluteString, name: "书", origin: "local")
         book.charset = "UTF-8"
         let chapters = (0..<2).map { BookChapter(url: "local:\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
         let model = ReaderViewModel(book: book, chapters: chapters, initialIndex: 0)
@@ -419,7 +254,7 @@ struct ReaderRegressionTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appending(path: "empty.txt")
         try "正文".write(to: file, atomically: true, encoding: .utf8)
-        var book = Book(bookUrl: file.absoluteString, name: "书")
+        var book = Book(bookUrl: file.absoluteString, name: "书", origin: "local")
         book.charset = "UTF-8"
         var chapters = (0..<2).map { BookChapter(url: "local:\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
         chapters[1].start = 0
@@ -429,95 +264,5 @@ struct ReaderRegressionTests {
         await model.prepareContinuousReading(rules: [])
         #expect(model.scrollChapters.last?.content == "")
         #expect(model.scrollChapters.last?.error == nil)
-    }
-
-    @Test func aLatePrefetchCannotRestoreAnOldScrollSessionAfterDirectoryNavigation() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = ChapterContentCache(directory: directory)
-        let book = Book(bookUrl: "https://test.invalid/book", name: "书")
-        let chapters = (0..<6).map { BookChapter(url: "https://test.invalid/\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
-        try await cache.save(.init(bookURL: book.bookUrl, chapterURL: chapters[0].url, content: "缓存正文"))
-        let loader = SuspendedReaderChapterLoader()
-        let model = ReaderViewModel(book: book, chapters: chapters, initialIndex: 0,
-                                    source: .init(bookSourceUrl: "https://test.invalid", bookSourceName: "测试源"),
-                                    service: loader, cache: cache)
-        await model.load(rules: [])
-        let prefetch = Task { await model.prepareContinuousReading(rules: []) }
-        await loader.waitUntilSuspended()
-        model.select(index: 4, position: 2)
-        await model.load(rules: [])
-        await loader.release()
-        await prefetch.value
-        #expect(model.currentIndex == 4)
-        #expect(model.requestedPosition == 2)
-        #expect(model.content == "正文4")
-        #expect(model.scrollChapters.isEmpty)
-        #expect(!model.isLoadingScrollAhead)
-    }
-}
-
-private actor ResegmentationReaderLoader: ChapterContentLoading {
-    static let original = "这是错\n误断开的正文。\n下一段。"
-    static let processed = "这是错误断开的正文。\n下一段。"
-    var calls = 0
-    func loadContent(book: Book, chapter: BookChapter, source: BookSource, nextChapterURL: String?, maxPages: Int) async -> ChapterContentReport {
-        calls += 1
-        return .init(content: Self.original)
-    }
-}
-
-private actor RecoveringReaderLoader: ChapterContentLoading {
-    var calls = 0
-    private var recovered = false
-    private let partialBody: String
-    init(partialBody: String = "") { self.partialBody = partialBody }
-    func recover() { recovered = true }
-    func loadContent(book: Book, chapter: BookChapter, source: BookSource, nextChapterURL: String?, maxPages: Int) async -> ChapterContentReport {
-        calls += 1
-        if recovered { return .init(content: "恢复正文\(chapter.index)") }
-        return .init(content: partialBody, diagnostics: [.init(severity: .error, code: "content.request", message: "HTTP 403：正文访问失败", rule: chapter.url)])
-    }
-}
-
-private actor PurificationRaceLoader: ChapterContentLoading {
-    private var pending: CheckedContinuation<ChapterContentReport, Never>?
-    private var calls = 0
-    func loadContent(book: Book, chapter: BookChapter, source: BookSource, nextChapterURL: String?, maxPages: Int) async -> ChapterContentReport {
-        calls += 1
-        if calls > 1 { return .init(content: "广告新正文") }
-        return await withCheckedContinuation { pending = $0 }
-    }
-    func waitForRequest() async { while pending == nil { await Task.yield() } }
-    func finish() { pending?.resume(returning: .init(content: "广告旧正文")); pending = nil }
-}
-
-private struct SourceAwareReaderLoader: ChapterContentLoading {
-    func loadContent(book: Book, chapter: BookChapter, source: BookSource, nextChapterURL: String?, maxPages: Int) async -> ChapterContentReport {
-        .init(title: chapter.title, content: source.id + "正文\(chapter.index)")
-    }
-}
-
-private actor SuspendedReaderChapterLoader: ChapterContentLoading {
-    private var pending: CheckedContinuation<ChapterContentReport, Never>?
-    private var started: CheckedContinuation<Void, Never>?
-
-    func loadContent(book: Book, chapter: BookChapter, source: BookSource, nextChapterURL: String?, maxPages: Int) async -> ChapterContentReport {
-        guard chapter.index == 1 else { return .init(title: chapter.title, content: "正文\(chapter.index)") }
-        return await withCheckedContinuation { continuation in
-            pending = continuation
-            started?.resume()
-            started = nil
-        }
-    }
-
-    func waitUntilSuspended() async {
-        if pending != nil { return }
-        await withCheckedContinuation { started = $0 }
-    }
-
-    func release() {
-        pending?.resume(returning: .init(title: "旧章节", content: "迟到的正文"))
-        pending = nil
     }
 }

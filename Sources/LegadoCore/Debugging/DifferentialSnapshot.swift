@@ -177,8 +177,6 @@ public struct DifferentialBusinessSnapshot: Codable, Sendable {
     }
 
     public struct Result: Codable, Sendable {
-        public var books: [SearchBook]?
-        public var book: Book?
         public var chapters: [BookChapter]?
         public var content: Content?
         public var variables: [String: String]
@@ -192,30 +190,16 @@ public struct DifferentialBusinessSnapshot: Codable, Sendable {
     public var flow: DifferentialStage
     public var result: Result
 
-    public static func search(caseID: String, report: BookSearchReport) -> Self {
-        .init(caseID: caseID, flow: .search, result: .init(
-            books: report.books, book: nil, chapters: nil, content: nil,
-            variables: [:], cookies: [:], diagnostics: report.outcomes.flatMap(\.diagnostics)
-        ))
-    }
-
-    public static func detail(caseID: String, report: BookDetailReport) -> Self {
-        .init(caseID: caseID, flow: .detail, result: .init(
-            books: nil, book: report.book, chapters: nil, content: nil,
-            variables: decodeVariables(report.book.variable), cookies: [:], diagnostics: report.diagnostics
-        ))
-    }
-
     public static func toc(caseID: String, report: ChapterListReport) -> Self {
         .init(caseID: caseID, flow: .toc, result: .init(
-            books: nil, book: nil, chapters: report.chapters, content: nil,
+            chapters: report.chapters, content: nil,
             variables: [:], cookies: [:], diagnostics: report.diagnostics
         ))
     }
 
     public static func content(caseID: String, report: ChapterContentReport) -> Self {
         .init(caseID: caseID, flow: .content, result: .init(
-            books: nil, book: nil, chapters: nil,
+            chapters: nil,
             content: .init(title: report.title, text: report.content, supplementalText: report.supplementalContent, pagesVisited: report.pagesVisited),
             variables: [:], cookies: [:], diagnostics: report.diagnostics
         ))
@@ -227,8 +211,4 @@ public struct DifferentialBusinessSnapshot: Codable, Sendable {
         return try encoder.encode(self)
     }
 
-    private static func decodeVariables(_ value: String?) -> [String: String] {
-        guard let value, let data = value.data(using: .utf8) else { return [:] }
-        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
-    }
 }

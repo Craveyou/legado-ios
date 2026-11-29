@@ -1,76 +1,24 @@
 import Foundation
 
 enum DemoContent {
-    static let sources: [BookSource] = {
-        var classic = BookSource(bookSourceUrl: "https://classic.example", bookSourceName: "经典文学馆")
-        classic.bookSourceGroup = "文学"
-        classic.exploreUrl = "编辑推荐::/explore/recommended?page={{page}}\n热门连载::/explore/serial?page={{page}}\n完结佳作::/explore/finished?page={{page}}"
-        classic.searchUrl = "/search?q={{key}}"
-        classic.ruleExplore = BookListRule(bookList: "$.books", name: "$.name", author: "$.author", kind: "$.kind", bookUrl: "$.url", coverUrl: "$.cover")
-        classic.ruleSearch = SearchRule(bookList: "$.books", name: "$.name", author: "$.author", bookUrl: "$.url")
-        classic.ruleBookInfo = BookInfoRule()
-        classic.ruleToc = TocRule()
-        classic.ruleContent = ContentRule()
-
-        var science = BookSource(bookSourceUrl: "https://science.example", bookSourceName: "远方书库")
-        science.bookSourceGroup = "科幻 · 悬疑"
-        science.exploreUrl = "星际远征::/explore/space?page={{page}}&&悬疑推理::/explore/mystery?page={{page}}"
-        science.searchUrl = "/api/search?key={{key}}"
-        science.ruleSearch = SearchRule(bookList: "$.data", name: "$.title", author: "$.writer", bookUrl: "$.href")
-        science.ruleExplore = BookListRule(bookList: "$.data", name: "$.title", author: "$.writer", kind: "$.tags", bookUrl: "$.href")
-        science.ruleToc = TocRule()
-        science.ruleContent = ContentRule()
-
-        var audio = BookSource(bookSourceUrl: "https://audio.example", bookSourceName: "听见故事")
-        audio.bookSourceGroup = "听书"
-        audio.bookSourceType = 1
-        audio.searchUrl = "/search, {\"method\":\"POST\",\"body\":{\"title\":\"searchKey\"}}"
-        audio.ruleSearch = SearchRule(bookList: "$.content", name: "$.title", author: "$.anchor", bookUrl: "$.id@js:'/book/' + result")
-        audio.ruleToc = TocRule()
-        audio.ruleContent = ContentRule()
-        return [classic, science, audio]
-    }()
-
-    static let exploreBooks: [SearchBook] = [
-        ("11", "潮汐来信", "周暮", "治愈 · 成长"),
-        ("12", "银河邮差", "许野", "科幻 · 冒险"),
-        ("13", "风从旧城来", "沈灯", "都市 · 悬疑"),
-        ("14", "万物有声", "唐溪", "自然 · 随笔"),
-        ("15", "雾中航线", "江屿", "推理 · 剧情"),
-        ("16", "春山可望", "苏禾", "古风 · 群像")
-    ].map { id, name, author, kind in
-        var book = SearchBook(
-            bookURL: "https://classic.example/book/\(id)",
-            origin: sources[0].bookSourceUrl,
-            originName: sources[0].bookSourceName,
-            type: 0,
-            name: name,
-            author: author
-        )
-        book.kind = kind
-        return book
-    }
-
     static let books: [Book] = {
-        var first = Book(bookUrl: "https://classic.example/book/1", name: "长夜里的灯", author: "林舟", origin: sources[0].bookSourceUrl)
-        first.originName = sources[0].bookSourceName
+        var first = Book(bookUrl: "demo://local/long-night", name: "长夜里的灯", author: "林舟")
+        first.originName = "本地演示"
         first.kind = "当代文学"
         first.latestChapterTitle = "第十八章 · 微光"
         first.totalChapterNum = 42
         first.durChapterIndex = 17
-        first.lastCheckCount = 3
 
-        var second = Book(bookUrl: "https://science.example/book/2", name: "群星沉默时", author: "顾屿", origin: sources[1].bookSourceUrl)
-        second.originName = sources[1].bookSourceName
+        var second = Book(bookUrl: "demo://local/stars", name: "群星沉默时", author: "顾屿")
+        second.originName = "本地演示"
         second.kind = "科幻"
         second.latestChapterTitle = "第七卷 · 返航"
         second.totalChapterNum = 96
         second.durChapterIndex = 63
 
-        var third = Book(bookUrl: "https://audio.example/book/3", name: "山海入梦来", author: "南声", origin: sources[2].bookSourceUrl)
-        third.originName = sources[2].bookSourceName
-        third.type = 1
-        third.latestChapterTitle = "第十二集 · 海上月"
+        var third = Book(bookUrl: "demo://local/mountains", name: "山海入梦来", author: "南声")
+        third.originName = "本地演示"
+        third.latestChapterTitle = "第十二章 · 海上月"
         third.totalChapterNum = 30
         third.durChapterIndex = 4
         return [first, second, third]
@@ -84,28 +32,6 @@ enum DemoContent {
             index: index
         )
     }
-
-    static let sourceSwitchCandidates: [BookSourceCandidate] = {
-        var science = SearchBook(
-            bookURL: "https://science.example/book/long-night",
-            origin: sources[1].bookSourceUrl,
-            originName: sources[1].bookSourceName,
-            type: 0,
-            name: books[0].name,
-            author: books[0].author
-        )
-        science.latestChapterTitle = "第四十二章 · 灯火长明"
-        var audio = SearchBook(
-            bookURL: "https://audio.example/book/long-night",
-            origin: sources[2].bookSourceUrl,
-            originName: sources[2].bookSourceName,
-            type: 1,
-            name: books[0].name,
-            author: "主播：林舟"
-        )
-        audio.latestChapterTitle = "第四十集 · 归途"
-        return [.init(book: science, score: 190), .init(book: audio, score: 110)]
-    }()
 
     static let readerText = """
     雨落在旧城的瓦檐上，细密得像一封迟到了许多年的信。

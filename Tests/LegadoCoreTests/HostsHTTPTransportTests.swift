@@ -71,10 +71,10 @@ struct HostsHTTPTransportTests {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = try LegadoDatabase(url: directory.appending(path: "test.sqlite3"))
-        let sources = [BookSource(bookSourceUrl: "https://example.com", bookSourceName: "test")]
-        try await database.replaceBookSources(sources)
+        let books = [Book(bookUrl: "local://book/1", name: "test", origin: "local")]
+        try await database.replaceBooks(books)
         try await database.compact()
-        #expect(try await database.loadBookSources() == sources)
+        #expect(try await database.loadBooks() == books)
     }
 }
 

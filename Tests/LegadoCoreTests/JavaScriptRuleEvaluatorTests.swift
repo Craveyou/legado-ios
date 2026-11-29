@@ -156,7 +156,7 @@ struct JavaScriptRuleEvaluatorTests {
         #expect(value.value.stringValue == "第一段正文\n第二段正文。")
     }
 
-    @Test func supportsBundledHttpTTSJavaImporterHmacSHA1Script() throws {
+    @Test func supportsJavaImporterHmacSHA1Script() throws {
         let script = #"""
             var aly = new JavaImporter(
               Packages.javax.crypto.Mac,

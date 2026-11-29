@@ -8,7 +8,6 @@ private final class FileManagementModel: ObservableObject {
     @Published var isWorking = false
     @Published var errorMessage: String?
     @Published var readyExport: BookFileExport?
-    @Published var partialExport: BookFileExport?
     private var activeExport: BookFileExport?
     private let exporter = BookFileExporter()
 
@@ -42,21 +41,10 @@ private final class FileManagementModel: ObservableObject {
         }
     }
 
-    func exportCached(_ book: Book, library: BookLibraryModel) async {
-        await run(library) {
-            let chapters = try await AppBookChapterRepository.live().load(bookURL: book.bookUrl)
-            let file = try await exporter.cachedBook(book, chapters: chapters)
-            activeExport = file
-            if file.isPartial { partialExport = file }
-            else { readyExport = file }
-        }
-    }
-
     func finishExport() {
         guard let file = activeExport else { return }
         activeExport = nil
         readyExport = nil
-        partialExport = nil
         Task { try? await exporter.discard(file) }
     }
 }
@@ -64,11 +52,9 @@ private final class FileManagementModel: ObservableObject {
 struct FileManagementView: View {
     @EnvironmentObject private var library: BookLibraryModel
     @StateObject private var model = FileManagementModel()
-    @State private var tab = 0
     @State private var query = ""
     @State private var sortBySize = false
     @State private var importsFile = false
-    @State private var confirmsPartialExport = false
     @State private var selecting = false
     @State private var selection = Set<URL>()
     @State private var renameURL: URL?
@@ -76,9 +62,6 @@ struct FileManagementView: View {
     @State private var pendingDeletion: [URL] = []
 
     private var localBooks: [Book] { library.books.filter { $0.origin == "local" } }
-    private var networkBooks: [Book] {
-        library.books.filter { $0.origin != "local" && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
-    }
     private func book(for url: URL) -> Book? { localBooks.first { $0.bookUrl == url.absoluteString } }
     private func filename(for url: URL) -> String {
         guard let book = book(for: url), !book.originName.isEmpty else { return url.lastPathComponent }
@@ -97,22 +80,11 @@ struct FileManagementView: View {
     }
 
     private var fileList: some View {
-        List(selection: $selection) {
-            Section {
-                Picker("文件类型", selection: $tab) {
-                    Text("本地文件").tag(0)
-                    Text("缓存正文").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .disabled(selecting)
-            }
-            if tab == 0 { localFilesSection }
-            else { cachedBooksSection }
-        }
+        List(selection: $selection) { localFilesSection }
         .listStyle(.insetGrouped)
         .environment(\.editMode, .constant(selecting ? .active : .inactive))
         .navigationTitle("文件管理")
-        .searchable(text: $query, prompt: tab == 0 ? "搜索本地文件" : "搜索缓存书籍")
+        .searchable(text: $query, prompt: "搜索本地文件")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if selecting {
@@ -120,13 +92,11 @@ struct FileManagementView: View {
                 } else {
                     Menu {
                         Button("导入 TXT / EPUB", systemImage: "square.and.arrow.down") { importsFile = true }
-                        if tab == 0 {
-                            Button("选择文件", systemImage: "checkmark.circle") { selecting = true }
-                                .disabled(displayedFiles.isEmpty)
-                            Picker("排序", selection: $sortBySize) {
-                                Text("按名称").tag(false)
-                                Text("按大小").tag(true)
-                            }
+                        Button("选择文件", systemImage: "checkmark.circle") { selecting = true }
+                            .disabled(displayedFiles.isEmpty)
+                        Picker("排序", selection: $sortBySize) {
+                            Text("按名称").tag(false)
+                            Text("按大小").tag(true)
                         }
                     } label: { Image(systemName: "ellipsis.circle") }
                     .accessibilityLabel("更多")
@@ -199,24 +169,6 @@ struct FileManagementView: View {
 
     var body: some View {
         deletionView
-        .onChange(of: model.partialExport?.id) { value in confirmsPartialExport = value != nil }
-        .onChange(of: confirmsPartialExport) { isPresented in
-            if !isPresented {
-                Task { @MainActor in
-                    await Task.yield()
-                    if !confirmsPartialExport, model.readyExport == nil { model.finishExport() }
-                }
-            }
-        }
-        .confirmationDialog("缓存正文不完整", isPresented: $confirmsPartialExport, titleVisibility: .visible, presenting: model.partialExport) { file in
-            Button("导出已缓存内容") {
-                model.readyExport = file
-                model.partialExport = nil
-            }
-            Button("取消", role: .cancel) { model.finishExport() }
-        } message: { file in
-            Text("已缓存 \(file.cachedChapters)/\(file.totalChapters) 章。导出文件会标记未缓存章节，可先返回详情缓存完整后再导出。")
-        }
         .sheet(item: $model.readyExport, onDismiss: { model.finishExport() }) { file in
             FileExportPicker(url: file.url) { model.readyExport = nil }
         }
@@ -239,7 +191,7 @@ struct FileManagementView: View {
                 Group {
                     if selecting { fileLabel(file) }
                     else if let book = book(for: file.url) {
-                        NavigationLink { BookshelfReadView(book: book, source: nil) } label: { fileLabel(file) }
+                        NavigationLink { BookshelfReadView(book: book) } label: { fileLabel(file) }
                     } else {
                         Button { Task { await model.run(library) { try await library.addLocalFile(at: file.url) } } } label: { fileLabel(file) }
                     }
@@ -269,30 +221,6 @@ struct FileManagementView: View {
                 }
             }
         }
-    }
-
-    private var cachedBooksSection: some View {
-        Section {
-            Text("将书架中已缓存的网络正文导出为 TXT，按目录顺序排列。导出过程不下载新章节。")
-                .font(.footnote).foregroundStyle(.secondary)
-            if networkBooks.isEmpty {
-                ReadingUnavailableView("没有可导出的书籍", systemImage: "books.vertical", description: Text("将网络书加入书架并缓存章节后，可在这里导出。"))
-            }
-            ForEach(networkBooks) { book in
-                Button {
-                    Task { await model.exportCached(book, library: library) }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(book.name).foregroundStyle(.primary)
-                            Text(book.author.isEmpty ? "导出缓存正文" : book.author).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                }
-            }
-        } header: { Text("缓存正文") }
     }
 
     private func fileLabel(_ file: LocalFileEntry) -> some View {

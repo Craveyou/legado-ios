@@ -3,39 +3,6 @@ import UIKit
 
 @MainActor
 final class ReaderScrollGestureTests: XCTestCase {
-    func testComicImagesLoadInOrderAndFailedImageCanRetry() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-uiDemo", "-uiDemoReader", "-uiComicRegression", "-pageAnim", "3", "-themeMode", "1"]
-        app.launchEnvironment["COMIC_TEST_BASE_URL"] = "http://127.0.0.1:18089"
-        app.launch()
-        let reader = app.tables["reader.comic"]
-        XCTAssertTrue(reader.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.images["reader.comic.image.1"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.textViews["reader.text"].exists)
-        attachScreenshot(app)
-        reader.swipeUp()
-        let retry = app.buttons["reader.comic.retry.2"]
-        for _ in 0..<4 where !retry.isHittable { reader.swipeUp() }
-        XCTAssertTrue(retry.waitForExistence(timeout: 10))
-        XCTAssertTrue(retry.isHittable)
-        retry.tap()
-        XCTAssertTrue(app.images["reader.comic.image.2"].waitForExistence(timeout: 15))
-        attachScreenshot(app)
-        XCTAssertFalse(retry.exists)
-        reader.swipeUp()
-        XCTAssertTrue(app.images["reader.comic.image.3"].waitForExistence(timeout: 15))
-        let third = app.images["reader.comic.image.3"]
-        XCTAssertGreaterThan(third.frame.height, third.frame.width * 2)
-        attachScreenshot(app)
-        app.buttons["下一章"].tap()
-        XCTAssertTrue(app.images["reader.comic.image.1"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["上一章"].isEnabled)
-        app.buttons["上一章"].tap()
-        XCTAssertTrue(app.images["reader.comic.image.1"].waitForExistence(timeout: 15))
-        app.terminate()
-    }
-
     func testResegmentationCanBeToggledInPagedAndContinuousReaders() throws {
         continueAfterFailure = false
         for mode in ["0", "3"] {
@@ -254,43 +221,6 @@ final class ReaderScrollGestureTests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end)
         }
         XCTAssertTrue(element.exists && element.isHittable && element.frame.maxY <= safeBottom)
-    }
-
-    func testFailedChaptersAllowRetryMenuAndSourceSwitchInBothReadingModes() throws {
-        try exerciseFailedChapters(partial: false)
-    }
-
-    func testPartialChaptersAllowRetryMenuAndSourceSwitchInBothReadingModes() throws {
-        try exerciseFailedChapters(partial: true)
-    }
-
-    private func exerciseFailedChapters(partial: Bool) throws {
-        continueAfterFailure = false
-        for mode in ["3", "0"] {
-            let app = XCUIApplication()
-            app.launchArguments = ["-uiDemo", "-uiDemoReader", "-uiReaderFailure", "-pageAnim", mode, "-themeMode", "0"]
-            if partial { app.launchArguments += ["-uiReaderPartialFailure"] }
-            app.launch()
-            let retry = app.buttons["reader.retryChapter"]
-            XCTAssertTrue(retry.waitForExistence(timeout: 20))
-            retry.tap()
-            XCTAssertTrue(app.buttons["reader.failureChangeSource"].waitForExistence(timeout: 10))
-            app.buttons["reader.failureChangeSource"].tap()
-            XCTAssertTrue(app.navigationBars["为《长夜里的灯》换源"].waitForExistence(timeout: 10))
-            app.buttons["取消"].tap()
-            XCTAssertTrue(retry.waitForExistence(timeout: 10))
-            if mode == "3" {
-                app.collectionViews["reader.continuous"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
-            } else {
-                app.buttons["reader.failureMenu"].tap()
-            }
-            let changeSource = app.buttons["reader.changeSource"]
-            XCTAssertTrue(changeSource.waitForExistence(timeout: 5))
-            changeSource.tap()
-            XCTAssertTrue(app.navigationBars["为《长夜里的灯》换源"].waitForExistence(timeout: 10))
-            attachScreenshot(app)
-            app.terminate()
-        }
     }
 
     func testPagedReadingReportsPageCountAndTurnsWithinTheSameChapter() throws {

@@ -1,9 +1,23 @@
 import SwiftUI
 
+@MainActor
+final class AppNoticeModel: ObservableObject {
+    struct Notice: Identifiable {
+        enum Kind { case success, error }
+
+        let id = UUID()
+        let kind: Kind
+        let title: String
+        let detail: String
+    }
+
+    @Published var notice: Notice?
+}
+
 @main
 struct LegadoApp: App {
     @UIApplicationDelegateAdaptor(LegadoAppDelegate.self) private var appDelegate
-    @StateObject private var sourceLibrary: SourceLibraryModel
+    @StateObject private var notices = AppNoticeModel()
     @StateObject private var bookLibrary: BookLibraryModel
     @StateObject private var replaceRuleLibrary: ReplaceRuleLibraryModel
     @StateObject private var readingActivity: ReadingActivityModel
@@ -11,9 +25,6 @@ struct LegadoApp: App {
     init() {
         AppDiagnostics.shared.start()
         let demo = ProcessInfo.processInfo.arguments.contains("-uiDemo")
-        _sourceLibrary = StateObject(wrappedValue: demo
-            ? SourceLibraryModel.demo(sources: DemoContent.sources)
-            : SourceLibraryModel.live())
         _bookLibrary = StateObject(wrappedValue: demo
             ? BookLibraryModel.demo(books: DemoContent.books)
             : BookLibraryModel.live())
@@ -28,26 +39,14 @@ struct LegadoApp: App {
     var body: some Scene {
         WindowGroup {
             RootTabView()
-                .environmentObject(sourceLibrary)
+                .environmentObject(notices)
                 .environmentObject(bookLibrary)
                 .environmentObject(replaceRuleLibrary)
                 .environmentObject(readingActivity)
                 .task {
-                    await sourceLibrary.load()
-                    if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-uiAutomationImportURL"),
-                       ProcessInfo.processInfo.arguments.indices.contains(index + 1),
-                       let url = URL(string: ProcessInfo.processInfo.arguments[index + 1]) {
-                        await sourceLibrary.handleDeepLink(url)
-                        if ProcessInfo.processInfo.arguments.contains("-uiAutomation") {
-                            sourceLibrary.notice = nil
-                        }
-                    }
                     await bookLibrary.load()
                     await replaceRuleLibrary.load()
                     await readingActivity.load()
-                    if UserDefaults.standard.bool(forKey: "auto_refresh") {
-                        await bookLibrary.checkForUpdates(sources: sourceLibrary.sources, onlyRead: UserDefaults.standard.bool(forKey: "onlyUpdateRead"))
-                    }
                 }
                 .onOpenURL { url in
                     Task {
@@ -55,9 +54,9 @@ struct LegadoApp: App {
                             let file = LocalBookImportFile(url: url)
                             await bookLibrary.load()
                             await bookLibrary.importPickedLocalFiles([file])
-                            sourceLibrary.notice = .init(kind: bookLibrary.errorMessage == nil ? .success : .error,
-                                                         title: bookLibrary.errorMessage == nil ? "EPUB 已加入书架" : "导入失败",
-                                                         detail: bookLibrary.errorMessage ?? url.lastPathComponent)
+                            notices.notice = .init(kind: bookLibrary.errorMessage == nil ? .success : .error,
+                                                   title: bookLibrary.errorMessage == nil ? "EPUB 已加入书架" : "导入失败",
+                                                   detail: bookLibrary.errorMessage ?? url.lastPathComponent)
                             return
                         }
                         if url.isFileURL, Self.looksLikeUserscriptFile(url) {
@@ -65,33 +64,34 @@ struct LegadoApp: App {
                             let outcome = await LNUserscriptStore.shared.importFile(at: url)
                             switch outcome {
                             case .success(.added(let name)):
-                                sourceLibrary.notice = .init(kind: .success,
-                                                             title: "油猴脚本已导入",
-                                                             detail: "《\(name)》\n在「浏览器 → 油猴脚本」里查看和开关。")
+                                notices.notice = .init(kind: .success,
+                                                       title: "油猴脚本已导入",
+                                                       detail: "《\(name)》\n在「浏览器 → 油猴脚本」里查看和开关。")
                             case .success(.updated(let name)):
-                                sourceLibrary.notice = .init(kind: .success,
-                                                             title: "油猴脚本已更新",
-                                                             detail: "《\(name)》")
+                                notices.notice = .init(kind: .success,
+                                                       title: "油猴脚本已更新",
+                                                       detail: "《\(name)》")
                             case .success(.invalid):
-                                sourceLibrary.notice = .init(kind: .error,
-                                                             title: "不是有效的油猴脚本",
-                                                             detail: url.lastPathComponent)
+                                notices.notice = .init(kind: .error,
+                                                       title: "不是有效的油猴脚本",
+                                                       detail: url.lastPathComponent)
                             case .failure(let error):
-                                sourceLibrary.notice = .init(kind: .error,
-                                                             title: "脚本导入失败",
-                                                             detail: "\(url.lastPathComponent)\n\(error.reason)")
+                                notices.notice = .init(kind: .error,
+                                                       title: "脚本导入失败",
+                                                       detail: "\(url.lastPathComponent)\n\(error.reason)")
                             }
                             return
                         }
-                        await sourceLibrary.load()
                         if RuleImportInput.isDeepLink(url, for: "replaceRule") {
                             await replaceRuleLibrary.load()
                             await replaceRuleLibrary.importText(url.absoluteString)
                             if let notice = replaceRuleLibrary.notice {
-                                sourceLibrary.notice = .init(kind: notice.kind == .error ? .error : .success, title: notice.title, detail: notice.detail)
+                                notices.notice = .init(kind: notice.kind == .error ? .error : .success,
+                                                       title: notice.title,
+                                                       detail: notice.detail)
                                 replaceRuleLibrary.notice = nil
                             }
-                        } else { await sourceLibrary.handleDeepLink(url) }
+                        }
                     }
                 }
         }

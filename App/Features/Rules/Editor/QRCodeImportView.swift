@@ -21,7 +21,7 @@ struct QRCodeImportView: View {
                     cameraScanner
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                         .overlay(alignment: .bottom) {
-                            Text("将书源或净化规则二维码放入取景框").font(.footnote)
+                            Text("将净化规则二维码放入取景框").font(.footnote)
                                 .padding(10).background(.ultraThinMaterial, in: Capsule()).padding()
                         }
                 } else {

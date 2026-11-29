@@ -3,7 +3,6 @@ import SwiftUI
 struct ReadingHistoryView: View {
     @EnvironmentObject private var activity: ReadingActivityModel
     @EnvironmentObject private var books: BookLibraryModel
-    @EnvironmentObject private var sources: SourceLibraryModel
     @AppStorage("enableReadRecord") private var enableReadRecord = true
     @AppStorage("readRecordSort") private var sortMode = 0
     @State private var searchText = ""
@@ -102,10 +101,7 @@ struct ReadingHistoryView: View {
 
     @ViewBuilder private func destination(for record: ReadRecordSummary) -> some View {
         if let book = books.books.first(where: { $0.name == record.bookName }) {
-            BookshelfReadView(
-                book: book,
-                source: sources.sources.first(where: { $0.bookSourceUrl == book.origin })
-            )
+            BookshelfReadView(book: book)
         } else {
             ReadingUnavailableView("书籍已不在书架",
                                    systemImage: "book.closed",

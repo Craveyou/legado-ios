@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import LegadoCore
 
-// All responses and hosts are synthetic; these tests never contact source websites.
 struct SampledSourceRegressionTests {
     @Test func JavaScriptNumbersZeroAndOneRemainNumeric() throws {
         let evaluator = JavaScriptRuleEvaluator()
@@ -19,28 +18,6 @@ struct SampledSourceRegressionTests {
         let value = await RuleEngine().evaluate("@js:java.getString('/book/{$.id}') + ':' + java.getString('$.name||$.alternate##小说')", in: input)
         #expect(value.diagnostics.isEmpty)
         #expect(value.strings == ["/book/42:测试"])
-    }
-
-    @Test func legacyJSONTemplatesKeepEachSearchBookURLDistinct() async throws {
-        var source = BookSource(bookSourceUrl: "https://fixture.invalid", bookSourceName: "旧式 JSON 模板")
-        source.searchUrl = "/search?word={{key}}"
-        source.ruleSearch = .init(bookList: "data.bookList", name: "name", bookUrl: "/pc/book/{$.id}/catalog")
-        let outcome = await BookSearchService(transport: SampledResponseTransport(body:
-            #"{"data":{"bookList":[{"id":42,"name":"测试甲"},{"id":43,"name":"测试乙"}]}}"#
-        )).search(keyword: "测试", page: 1, source: source)
-        #expect(outcome.diagnostics.isEmpty)
-        #expect(outcome.books.map(\.bookURL) == ["https://fixture.invalid/pc/book/42/catalog", "https://fixture.invalid/pc/book/43/catalog"])
-    }
-
-    @Test func legacyJSONRootWildcardAndRecursiveURLTemplate() async throws {
-        var source = BookSource(bookSourceUrl: "https://fixture.invalid", bookSourceName: "旧式 JSON 列表")
-        source.searchUrl = "/search?word={{key}}"
-        source.ruleSearch = .init(bookList: "$.[*]", name: "$..name", bookUrl: "https://fixture.invalid{$..url}")
-        let outcome = await BookSearchService(transport: SampledResponseTransport(body:
-            #"[{"name":"测试甲","url":"/book/42"},{"name":"测试乙","url":"/book/43"}]"#
-        )).search(keyword: "测试", page: 1, source: source)
-        #expect(outcome.diagnostics.isEmpty)
-        #expect(outcome.books.map(\.bookURL) == ["https://fixture.invalid/book/42", "https://fixture.invalid/book/43"])
     }
 
     @Test func legacyJSONTemplatesRespectQuotedBracesAndReplacement() async throws {
@@ -71,8 +48,6 @@ struct SampledSourceRegressionTests {
     }
 
     @Test func replacementAppliesToTheCombinedSelectorResult() async throws {
-        // Search names in the sampled fallback sources and multi-part metadata
-        // use one trailing ## expression for the entire selector combination.
         let input = try JSONValue.decode(data: Data(#"{"name":"测试小说","fallback":"备用小说","a":"A1","b":"B2"}"#.utf8))
         let fallback = await RuleEngine().evaluate("$.name||$.fallback##小说", in: input)
         #expect(fallback.strings == ["测试"])
@@ -93,12 +68,5 @@ struct SampledSourceRegressionTests {
         let replacement = await RuleEngine().evaluate("h1@text##书##A&&B", inText: "<h1>书</h1>")
         #expect(replacement.diagnostics.isEmpty)
         #expect(replacement.strings == ["A&&B"])
-    }
-}
-
-private struct SampledResponseTransport: HTTPTransport {
-    let body: String
-    func data(for request: URLRequest) async throws -> HTTPResponse {
-        .init(data: Data(body.utf8), statusCode: 200, headers: [:], finalURL: try #require(request.url))
     }
 }

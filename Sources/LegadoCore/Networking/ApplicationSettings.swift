@@ -8,7 +8,6 @@ public struct ApplicationSettings: Codable, Equatable, Sendable {
     public var timeoutSeconds = 0
     public var concurrentSources = 32
     public var chapterCacheMB = 256
-    public var prefetchChapters = 1
     public var recordLog = false
     public var ignoreCertificateErrors = true
 
@@ -28,8 +27,7 @@ public struct ApplicationSettings: Codable, Equatable, Sendable {
         if !value.proxy.isEmpty { _ = try Self.proxyDictionary(value.proxy) }
         _ = try Self.parseHosts(hosts)
         guard timeoutSeconds == 0 || (5...300).contains(timeoutSeconds),
-              (1...64).contains(concurrentSources), (16...4096).contains(chapterCacheMB),
-              (0...20).contains(prefetchChapters) else {
+              (1...64).contains(concurrentSources), (16...4096).contains(chapterCacheMB) else {
             throw SettingsError.invalid("网络或缓存设置超出允许范围。")
         }
         return value

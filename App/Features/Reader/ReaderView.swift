@@ -29,9 +29,6 @@ struct ReaderView: View {
     @State private var showsReplaceRules = false
     @State private var showsReaderSettings = false
     @State private var showsClickActionSettings = false
-    @State private var showsContentEditor = false
-    @State private var editedContent = ""
-    @State private var contentEditError: String?
     @State private var readerSettingSaveError: String?
     @State private var backgroundImage: UIImage?
     @State private var backgroundError: String?
@@ -109,17 +106,6 @@ struct ReaderView: View {
     @AppStorage("clickActionBottomRight") private var clickActionBR = 1
 
 
-    init(book: Book, chapters: [BookChapter], initialIndex: Int, source: BookSource) {
-        _pageAnimation = State(initialValue: book.readConfig?.pageAnim.flatMap { $0 >= 0 ? $0 : nil }
-            ?? Self.globalPageAnimation())
-        _model = StateObject(wrappedValue: ReaderViewModel(
-            book: book,
-            chapters: chapters,
-            initialIndex: initialIndex,
-            source: source
-        ))
-    }
-
     init(book: Book, chapters: [BookChapter], initialIndex: Int, usesEPUBLayout: Bool = true) {
         self.usesEPUBLayout = usesEPUBLayout
         _pageAnimation = State(initialValue: book.readConfig?.pageAnim.flatMap { $0 >= 0 ? $0 : nil }
@@ -147,33 +133,6 @@ struct ReaderView: View {
         #endif
         _pageAnimation = State(initialValue: book.readConfig?.pageAnim.flatMap { $0 >= 0 ? $0 : nil }
             ?? Self.globalPageAnimation())
-        #if DEBUG
-        if arguments.contains("-uiComicRegression") {
-            let base = ProcessInfo.processInfo.environment["COMIC_TEST_BASE_URL"] ?? "http://127.0.0.1:18089"
-            var source = BookSource(bookSourceUrl: base, bookSourceName: "漫画回归测试")
-            source.bookSourceType = 2
-            source.header = "{\"X-Comic-Test\":\"fixture\"}"
-            var rules = ContentRule()
-            rules.content = ".page@html"
-            rules.imageStyle = "FULL"
-            source.ruleContent = rules
-            let session = UUID().uuidString
-            let chapters = (0..<3).map {
-                BookChapter(url: "\(base)/chapter/\($0)?session=\(session)", title: "第\($0 + 1)话 · 漫画测试", bookUrl: book.bookUrl, index: $0)
-            }
-            _model = StateObject(wrappedValue: ReaderViewModel(book: book, chapters: chapters,
-                initialIndex: 0, source: source, cache: ChapterContentCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent(session))))
-            return
-        }
-        if arguments.contains("-uiReaderFailure") {
-            _model = StateObject(wrappedValue: ReaderViewModel(
-                book: book, chapters: readerChapters, initialIndex: readerInitialIndex,
-                source: BookSource(bookSourceUrl: "https://reader-failure.invalid", bookSourceName: "正文失败测试源"),
-                service: ReaderFailureTestLoader()
-            ))
-            return
-        }
-        #endif
         _model = StateObject(wrappedValue: ReaderViewModel(
             demoBook: book,
             chapters: readerChapters,
@@ -265,7 +224,6 @@ struct ReaderView: View {
         }
         .sheet(isPresented: $showsReaderSettings) { readerSettings }
         .sheet(isPresented: $showsClickActionSettings) { clickActionSettings }
-        .sheet(isPresented: $showsContentEditor) { contentEditor }
         .task(id: model.chapterLoadGeneration) {
             isWaitingForNextChapter = false
             isWaitingForPreviousChapter = false
@@ -283,7 +241,7 @@ struct ReaderView: View {
             readerJumpPosition = nil
             readerPageRanges = []
             if needsInitialPosition { readerPosition = model.requestedPosition }
-            await model.load(rules: model.usesReplaceRules ? replaceRules.rules : [], prefetchNextChapter: pageAnimation != 3)
+            await model.load(rules: model.usesReplaceRules ? replaceRules.rules : [])
             guard !Task.isCancelled else { return }
             if needsInitialPosition {
                 readerPosition = pageAnimation == 3
@@ -627,7 +585,7 @@ struct ReaderView: View {
         if model.isLoading || !model.hasLoadedCurrentChapter {
             return "正文正在后台加载…\n\n你可以继续向下滚动，下一章已经提前生成。"
         }
-        let reason = model.diagnostics.first?.message ?? "当前书源没有返回正文。"
+        let reason = model.diagnostics.first?.message ?? "未能读取本章正文。"
         return "本章加载失败\n\n\(reason)\n\n本章位置会保留，请继续向下进入下一章。"
     }
 
@@ -675,7 +633,6 @@ struct ReaderView: View {
             || showsReplaceRules
             || showsReaderSettings
             || showsClickActionSettings
-            || showsContentEditor
     }
 
 
@@ -871,8 +828,7 @@ struct ReaderView: View {
     }
 
     private var readerToolbarColumns: [GridItem] {
-        let count = dynamicTypeSize.isAccessibilitySize ? (model.canEditContent ? 3 : 2) : (model.canEditContent ? 5 : 4)
-        return Array(repeating: GridItem(.flexible(), spacing: 0), count: count)
+        Array(repeating: GridItem(.flexible(), spacing: 0), count: 3)
     }
 
     private var readerChapterControls: some View {
@@ -1489,12 +1445,6 @@ struct ReaderView: View {
         case 3: if model.canGoNext { moveChapter(1) }
         case 4: if model.canGoPrevious { moveChapter(-1) }
         case 7: addBookmark()
-        case 8:
-            guard model.canEditContent else { return }
-            showsReaderMenu = false
-            editedContent = model.content
-            contentEditError = nil
-            showsContentEditor = true
         case 9:
             showsReaderMenu = false
             let updatedBook = model.toggleReplaceRules(position: readerPosition)
@@ -1524,24 +1474,8 @@ struct ReaderView: View {
                         }
                     ))
                     .accessibilityIdentifier("readerResegmentToggle")
-                    Button("编辑本章正文", systemImage: "square.and.pencil") {
-                        editedContent = model.content
-                        contentEditError = nil
-                        showsReaderSettings = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { showsContentEditor = true }
-                    }
-                    .disabled(!model.canEditContent || model.content.isEmpty)
-                    Button("重新获取本章", systemImage: "arrow.clockwise") {
-                        showsReaderSettings = false
-                        refreshCurrentChapter()
-                    }
-                    .disabled(model.isLoading || !model.canEditContent)
                 } header: {
                     Text("正文")
-                } footer: {
-                    if !model.canEditContent {
-                        Text("本地 TXT / EPUB 直接读取原文件。本章编辑与网络刷新仅对网络书籍开放。")
-                    }
                 }
 
                 Section("屏幕") {
@@ -1590,67 +1524,6 @@ struct ReaderView: View {
             }
         }
         .readingPresentationDetents([.medium, .large])
-    }
-
-
-    private var contentEditor: some View {
-        ReadingNavigationStack {
-            VStack(spacing: 0) {
-                TextEditor(text: $editedContent)
-                    .font(.body.monospaced())
-                    .padding(8)
-                if let contentEditError {
-                    Text(contentEditError)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal)
-                        .padding(.bottom, 8)
-                }
-            }
-            .navigationTitle(model.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showsContentEditor = false }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("重置") { refreshEditorFromSource() }
-                    Button("保存") { saveEditedContent() }
-                        .disabled(editedContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
-    }
-
-    private func refreshCurrentChapter() {
-        Task {
-            await model.load(rules: replaceRules.rules, forceRefresh: true, prefetchNextChapter: pageAnimation != 3)
-            readerPosition = min(readerPosition, model.content.utf16.count)
-        }
-    }
-
-    private func refreshEditorFromSource() {
-        contentEditError = nil
-        Task {
-            await model.load(rules: replaceRules.rules, forceRefresh: true, prefetchNextChapter: pageAnimation != 3)
-            editedContent = model.content
-            if let error = model.diagnostics.first(where: { $0.severity == .error }) {
-                contentEditError = error.message
-            }
-        }
-    }
-
-    private func saveEditedContent() {
-        contentEditError = nil
-        Task {
-            do {
-                try await model.saveEditedContent(editedContent)
-                readerPosition = min(readerPosition, editedContent.utf16.count)
-                showsContentEditor = false
-            } catch {
-                contentEditError = error.localizedDescription
-            }
-        }
     }
 
 
@@ -1912,12 +1785,3 @@ struct ReaderView: View {
     }
 
 }
-
-#if DEBUG
-private struct ReaderFailureTestLoader: ChapterContentLoading {
-    func loadContent(book: Book, chapter: BookChapter, source: BookSource, nextChapterURL: String?, maxPages: Int) async -> ChapterContentReport {
-        .init(content: ProcessInfo.processInfo.arguments.contains("-uiReaderPartialFailure") ? "本章只加载了第一页正文。" : "",
-              diagnostics: [.init(severity: .error, code: "content.request", message: "测试书源正文请求失败", rule: chapter.url)])
-    }
-}
-#endif

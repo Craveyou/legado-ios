@@ -8,7 +8,7 @@ public struct LocalFileEntry: Identifiable, Sendable, Equatable {
 }
 
 public enum LocalFileError: Error, LocalizedError, Equatable {
-    case outsideLibrary, invalidName, alreadyExists, missingFile, emptyCache, missingDirectory
+    case outsideLibrary, invalidName, alreadyExists, missingFile
     case saveFailed(String)
 
     public var errorDescription: String? {
@@ -17,8 +17,6 @@ public enum LocalFileError: Error, LocalizedError, Equatable {
         case .invalidName: "文件名不能为空，不能包含路径分隔符或控制字符。"
         case .alreadyExists: "同名文件已存在，请换一个名称。"
         case .missingFile: "文件已不存在，请重新导入。"
-        case .emptyCache: "这本书还没有可导出的缓存正文，请先缓存章节。"
-        case .missingDirectory: "还没有这本书的目录，请先打开详情加载目录。"
         case .saveFailed(let message): "书架保存失败：\(message)"
         }
     }
@@ -120,55 +118,20 @@ public actor LocalFileService {
 public struct BookFileExport: Identifiable, Sendable {
     public var id: String { url.absoluteString }
     public let url: URL
-    public let cachedChapters: Int
-    public let totalChapters: Int
-    public var isPartial: Bool { cachedChapters < totalChapters }
 }
 
 public actor BookFileExporter {
     private let directory: URL
-    private let cache: ChapterContentCache
 
-    public init(directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("LegadoExports"), cache: ChapterContentCache = .live()) {
+    public init(directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("LegadoExports")) {
         self.directory = directory
-        self.cache = cache
     }
 
     public func originalFile(_ source: URL, filename: String) throws -> BookFileExport {
         let target = try destination(filename: filename, extension: source.pathExtension.lowercased())
         do {
             try FileManager.default.copyItem(at: source, to: target)
-            return .init(url: target, cachedChapters: 0, totalChapters: 0)
-        } catch {
-            try? FileManager.default.removeItem(at: target.deletingLastPathComponent())
-            throw error
-        }
-    }
-
-    public func cachedBook(_ book: Book, chapters: [BookChapter]) async throws -> BookFileExport {
-        guard chapters.contains(where: { !$0.isVolume }) else { throw LocalFileError.missingDirectory }
-        let target = try destination(filename: book.name + ".txt")
-        do {
-            _ = FileManager.default.createFile(atPath: target.path, contents: nil)
-            let output = try FileHandle(forWritingTo: target)
-            defer { try? output.close() }
-            try output.write(contentsOf: Data((book.name + (book.author.isEmpty ? "" : "\n作者：" + book.author) + "\n\n").utf8))
-            var cached = 0
-            var total = 0
-            for chapter in chapters.sorted(by: { $0.index < $1.index }) {
-                try Task.checkCancellation()
-                try output.write(contentsOf: Data((chapter.title + "\n\n").utf8))
-                guard !chapter.isVolume else { continue }
-                total += 1
-                if let entry = try? await cache.load(bookURL: book.bookUrl, chapterURL: chapter.url) {
-                    cached += 1
-                    try output.write(contentsOf: Data((entry.content + "\n" + (entry.supplementalContent ?? "") + "\n\n").utf8))
-                } else {
-                    try output.write(contentsOf: Data("【本章尚未缓存】\n\n".utf8))
-                }
-            }
-            guard cached > 0 else { throw LocalFileError.emptyCache }
-            return .init(url: target, cachedChapters: cached, totalChapters: total)
+            return .init(url: target)
         } catch {
             try? FileManager.default.removeItem(at: target.deletingLastPathComponent())
             throw error

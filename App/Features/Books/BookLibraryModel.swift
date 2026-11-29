@@ -22,7 +22,7 @@ private struct BookDirectoryRestoreError: LocalizedError {
     let saveError: String
     let restoreError: String
     var errorDescription: String? {
-        "书籍与目录保存失败：\(saveError)。原目录恢复也失败：\(restoreError)。请重新加载原书源目录。"
+        "书籍与目录保存失败：\(saveError)。原目录恢复也失败：\(restoreError)。请重新打开本地书。"
     }
 }
 
@@ -61,15 +61,12 @@ final class BookLibraryModel: ObservableObject {
     @Published private(set) var books: [Book] = []
     @Published private(set) var groups: [BookGroup] = []
     @Published private(set) var errorMessage: String?
-    @Published private(set) var updateMessage: String?
-    @Published private(set) var isCheckingUpdates = false
 
     private let repository: any BookRepository
     private let localDirectory: URL
     let localFiles: LocalFileService
     private let localService = LocalBookService.live()
     private let txtTocRuleRepository: SQLiteConfigurationRepository?
-    private let updateCoordinator: BookUpdateCoordinator
     private let chapterRepository: any BookChapterRepository
     private let chapterCache: ChapterContentCache
     private let groupRepository: any BookGroupRepository
@@ -89,7 +86,6 @@ final class BookLibraryModel: ObservableObject {
     init(
         repository: any BookRepository,
         localDirectory: URL? = nil,
-        updateCoordinator: BookUpdateCoordinator = .init(),
         chapterRepository: any BookChapterRepository = FileBookChapterRepository.live(),
         groupRepository: any BookGroupRepository = InMemoryBookGroupRepository(),
         chapterCache: ChapterContentCache = .live(),
@@ -99,7 +95,6 @@ final class BookLibraryModel: ObservableObject {
         self.repository = repository
         self.localDirectory = localDirectory ?? FileManager.default.temporaryDirectory.appendingPathComponent("LegadoLocalBooks")
         localFiles = LocalFileService(directory: self.localDirectory)
-        self.updateCoordinator = updateCoordinator
         self.chapterRepository = chapterRepository
         self.chapterCache = chapterCache
         self.groupRepository = groupRepository
@@ -127,7 +122,6 @@ final class BookLibraryModel: ObservableObject {
         return BookLibraryModel(
             repository: SQLiteBookRepository(database: database, legacyFileURL: legacyBooks),
             localDirectory: base.appendingPathComponent("LocalBooks", isDirectory: true),
-            updateCoordinator: BookUpdateCoordinator(repository: chapters),
             chapterRepository: chapters,
             groupRepository: SQLiteBookGroupRepository(
                 database: database,
@@ -349,30 +343,6 @@ final class BookLibraryModel: ObservableObject {
         return succeeded
     }
 
-    /// Commit only after validation. Keep other shelf mutations outside the
-    /// commit so a failed optimistic snapshot cannot leak into a later save.
-    func commitSourceSwitch(oldBookURL: String, report: BookSourceSwitchReport) async -> Bool {
-        await waitForSourceSwitch()
-        guard !Task.isCancelled else { return false }
-        let save = Task { @MainActor [self, repository, chapterRepository] in
-            defer { sourceSwitchSaveTask = nil }
-            _ = await bookSaveTask?.value
-            guard books.contains(where: { $0.bookUrl == oldBookURL }), !report.chapters.isEmpty else { return false }
-            var updated = books.filter { $0.bookUrl == oldBookURL || $0.bookUrl != report.book.bookUrl }
-            guard let index = updated.firstIndex(where: { $0.bookUrl == oldBookURL }) else { return false }
-            updated[index] = report.book
-            let snapshot = updated
-            let succeeded = await persist(snapshot) {
-                try await Self.writeBooksAndChapters(snapshot, chapters: report.chapters, bookURL: report.book.bookUrl,
-                                                     repository: repository, chapterRepository: chapterRepository)
-            }
-            if succeeded, oldBookURL != report.book.bookUrl { await cleanupRemovedBooks([oldBookURL]) }
-            return succeeded
-        }
-        sourceSwitchSaveTask = save
-        return await save.value
-    }
-
     private nonisolated static func writeBooksAndChapters(
         _ books: [Book], chapters: [BookChapter], bookURL: String,
         repository: any BookRepository, chapterRepository: any BookChapterRepository
@@ -454,101 +424,6 @@ final class BookLibraryModel: ObservableObject {
         }
     }
 
-    func checkForUpdates(sources: [BookSource], onlyRead: Bool = false, group: BookGroup? = nil) async {
-        await waitForSourceSwitch()
-        guard !isCheckingUpdates else { return }
-        isCheckingUpdates = true
-        updateMessage = nil
-        defer { isCheckingUpdates = false }
-
-        let sourceByURL = Dictionary(sources.map { ($0.bookSourceUrl, $0) }, uniquingKeysWith: { _, latest in latest })
-        let onlyCaughtUp = group?.onlyUpdateRead ?? onlyRead
-        let candidates = group.map { books(in: $0) } ?? books
-        let requestedBooks = candidates.filter {
-            $0.canUpdate && $0.origin != "local"
-                && (!onlyCaughtUp || $0.durChapterIndex >= max($0.totalChapterNum, 1) - 1)
-        }
-        var checked = 0
-        var added = 0
-        var failed = 0
-        for requestedBook in requestedBooks {
-            guard !Task.isCancelled else { break }
-            guard let source = sourceByURL[requestedBook.origin], source.enabled else {
-                failed += 1
-                continue
-            }
-            let report = await updateCoordinator.refresh(book: requestedBook, source: source, persistDirectory: false)
-            await waitForSourceSwitch()
-            guard !Task.isCancelled else { break }
-            checked += 1
-            if report.refreshed {
-                // Network requests suspend this actor. Merge the new directory
-                // into the current shelf, including any progress or edits made
-                // while the request was running, and never resurrect removals.
-                guard books.contains(where: {
-                    $0.bookUrl == requestedBook.bookUrl && $0.origin == requestedBook.origin
-                }) else { continue }
-                let succeeded = await commitPreparedUpdate(requestedBook: requestedBook, report: report)
-                if succeeded { added += report.addedChapterCount }
-                else { failed += 1 }
-            } else {
-                failed += 1
-            }
-        }
-
-        if Task.isCancelled {
-            updateMessage = "更新已取消，已检查 \(checked) 本，发现 \(added) 个新章节。"
-        } else if checked == 0 && failed == 0 {
-            updateMessage = "书架里暂时没有可更新的网络书籍。"
-        } else if failed > 0 {
-            updateMessage = "已检查 \(checked) 本，发现 \(added) 个新章节；另有 \(failed) 本因书源不可用、解析或保存失败未更新。"
-        } else {
-            updateMessage = added > 0 ? "更新完成，共发现 \(added) 个新章节。" : "更新完成，已是最新目录。"
-        }
-    }
-
-    func commitPreparedUpdate(requestedBook: Book, report: BookUpdateReport) async -> Bool {
-        await waitForSourceSwitch()
-        guard !Task.isCancelled else { return false }
-        let save = Task { @MainActor [self, repository, chapterRepository, chapterCache] in
-            defer { sourceSwitchSaveTask = nil }
-            _ = await bookSaveTask?.value
-            guard let index = books.firstIndex(where: {
-                $0.bookUrl == requestedBook.bookUrl && $0.origin == requestedBook.origin
-            }) else { return false }
-            if report.book.bookUrl != requestedBook.bookUrl,
-               books.contains(where: { $0.bookUrl == report.book.bookUrl }) {
-                errorMessage = "更新前脚本返回的书籍地址已属于另一条书架记录，已保留原书籍。"
-                return false
-            }
-            let merger = BookUpdateMerger()
-            let prepared = merger.applyingPreparation(original: requestedBook, current: books[index], prepared: report.book)
-            let oldChapters: [BookChapter]
-            do { oldChapters = try await chapterRepository.load(bookURL: requestedBook.bookUrl) }
-            catch { errorMessage = error.localizedDescription; return false }
-            guard !Task.isCancelled else { return false }
-            var updated = books
-            updated[index] = merger.merge(book: prepared, oldChapters: [], newChapters: report.chapters,
-                                           now: report.book.lastCheckTime).book
-            let replacement = updated[index]
-            let snapshot = updated
-            let succeeded = await persist(snapshot) {
-                if requestedBook.bookUrl != replacement.bookUrl {
-                    try await chapterCache.copyContents(from: requestedBook, chapters: oldChapters,
-                                                        to: replacement, chapters: report.chapters)
-                }
-                try await Self.writeBooksAndChapters(snapshot, chapters: report.chapters, bookURL: replacement.bookUrl,
-                                                     repository: repository, chapterRepository: chapterRepository)
-            }
-            if succeeded, requestedBook.bookUrl != replacement.bookUrl {
-                await cleanupRemovedBooks([requestedBook.bookUrl])
-            }
-            return succeeded
-        }
-        sourceSwitchSaveTask = save
-        return await withTaskCancellationHandler { await save.value } onCancel: { save.cancel() }
-    }
-
     func remove(at offsets: IndexSet) async {
         await waitForSourceSwitch()
         var updated = books
@@ -595,14 +470,6 @@ final class BookLibraryModel: ObservableObject {
     func setGroupSort(_ group: BookGroup, sort: Int) async {
         guard sort == -1 || BookshelfSort(rawValue: sort) != nil else { return }
         await updateGroup(group) { $0.bookSort = sort }
-    }
-
-    func setGroupRefreshEnabled(_ group: BookGroup, enabled: Bool) async {
-        await updateGroup(group) { $0.enableRefresh = enabled }
-    }
-
-    func setGroupOnlyUpdateRead(_ group: BookGroup, enabled: Bool) async {
-        await updateGroup(group) { $0.onlyUpdateRead = enabled }
     }
 
     private func updateGroup(_ group: BookGroup, change: (inout BookGroup) -> Void) async {
@@ -866,8 +733,6 @@ final class BookLibraryModel: ObservableObject {
     }
 
     func clearError() { errorMessage = nil }
-
-    func clearUpdateMessage() { updateMessage = nil }
 
     func reportError(_ error: Error) { errorMessage = error.localizedDescription }
 

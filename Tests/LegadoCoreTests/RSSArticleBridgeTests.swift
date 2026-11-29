@@ -33,17 +33,6 @@ struct RSSArticleBridgeTests {
         #expect(value.variables["fromURL"] == "url-value")
     }
 
-    @Test func contentHTMLRulesResolveRelativeResourcesAgainstTheResponseURL() async throws {
-        let source = RssSource(sourceUrl: "https://rss-origin.test", sourceName: "redirect")
-        let article = RssArticle(origin: source.sourceUrl, title: "redirect", link: "@js:'/article'")
-        let finalURL = try #require(URL(string: "https://cdn.test/redirected/page.html"))
-        let result = try await RSSService(
-            transport: RSSBridgeTransport(body: #"<a href="next.html">next</a>"#, finalURL: finalURL), networkPolicy: .init()
-        ).contentDetailed(article: article, rule: "@CSS:a@abs:href", source: source)
-
-        #expect(result.content == "https://cdn.test/redirected/next.html")
-    }
-
     @Test func exposesRealFieldsAndKotlinStyleAccessorsAndReturnsMutations() throws {
         var article = RssArticle(origin: "https://rss-bridge.test", sort: "news", title: "original", link: "/article")
         article.pubDate = "today"
@@ -118,55 +107,11 @@ struct RSSArticleBridgeTests {
         #expect(rendered.rssArticle?.title == "rendered")
     }
 
-    @Test func articleParsingMakesEarlierMetadataVisibleAndKeepsArticlesIsolated() async throws {
-        var source = RssSource(sourceUrl: "https://rss-fields.test", sourceName: "fields")
-        source.ruleArticles = "$.items"
-        source.ruleTitle = "$.title"
-        source.rulePubDate = "@js:rssArticle.getTitle() + '-date'"
-        source.ruleDescription = "@js:rssArticle.putVariable('perArticle', rssArticle.title); rssArticle.pubDate"
-        source.ruleImage = "@js:'/images/' + rssArticle.getVariable('perArticle')"
-        source.ruleLink = "@js:rssArticle.setGroup(rssArticle.title + '-group'); '/articles/' + java.get('perArticle')"
-
-        let result = try await RSSRuleParser().parse(
-            sortName: "news", sortURL: source.sourceUrl, redirectURL: source.sourceUrl,
-            body: #"{"items":[{"title":"one"},{"title":"two"}]}"#, source: source
-        )
-
-        #expect(result.diagnostics.isEmpty)
-        #expect(result.result.articles.map(\.pubDate) == ["one-date", "two-date"])
-        #expect(result.result.articles.map(\.description) == ["one-date", "two-date"])
-        #expect(result.result.articles.map(\.group) == ["one-group", "two-group"])
-        #expect(result.result.articles.map { $0.variableMap["perArticle"] } == ["one", "two"])
-    }
-
-    @Test func requestResponseAndContentRulesShareArticleState() async throws {
-        let source = RssSource(sourceUrl: "https://rss-request.test", sourceName: "request")
-        var article = RssArticle(origin: source.sourceUrl, title: "start")
-        article.link = #"@js:rssArticle.setTitle(rssArticle.title + '-request'); rssArticle.putVariable('request', 'yes'); '/article,' + JSON.stringify({bodyJs:"rssArticle.title += '-body'; java.put('body', 'yes'); result"})"#
-        article.variable = #"{"original":"kept"}"#
-        let result = try await RSSService(transport: RSSBridgeTransport(), networkPolicy: .init()).contentDetailed(
-            article: article,
-            rule: "@js:rssArticle.setTitle(rssArticle.title + '-content'); rssArticle.putVariable('content', 'yes'); rssArticle.title + ':' + java.get('original') + ':' + java.get('request') + ':' + java.get('body')",
-            source: source
-        )
-        #expect(result.content == "start-request-body-content:kept:yes:yes")
-        #expect(result.article.title == "start-request-body-content")
-        #expect(result.article.variableMap == ["original": "kept", "request": "yes", "body": "yes", "content": "yes"])
-        #expect(result.requestURL == source.sourceUrl + "/article")
-    }
 }
 
 private struct RSSNestedRequestLoader: JavaScriptNetworkLoading {
     func load(_ request: URLRequest) throws -> HTTPResponse {
         #expect(request.url?.absoluteString == "https://nested.test/current?token=fresh&page=3")
         return .init(data: Data("response".utf8), statusCode: 200, headers: [:], finalURL: URL(string: "https://redirect.test/final")!)
-    }
-}
-
-private struct RSSBridgeTransport: HTTPTransport {
-    var body = "<p>body</p>"
-    var finalURL: URL?
-    func data(for request: URLRequest) async throws -> HTTPResponse {
-        .init(data: Data(body.utf8), statusCode: 200, headers: [:], finalURL: finalURL ?? request.url!)
     }
 }

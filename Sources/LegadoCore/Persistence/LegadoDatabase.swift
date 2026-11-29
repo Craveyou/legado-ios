@@ -62,50 +62,6 @@ public actor LegadoDatabase {
         try Self.execute(handle, "VACUUM")
     }
 
-    public func loadBookSources() throws -> [BookSource] {
-        try load("SELECT payload FROM book_sources ORDER BY position, book_source_url", as: BookSource.self)
-    }
-
-    public func replaceBookSources(_ values: [BookSource]) throws {
-        try transaction {
-            if values.isEmpty {
-                try Self.execute(handle, "DELETE FROM book_sources")
-            } else {
-                let placeholders = Array(repeating: "?", count: values.count).joined(separator: ",")
-                let prune = try prepare("DELETE FROM book_sources WHERE book_source_url NOT IN (\(placeholders))")
-                defer { sqlite3_finalize(prune) }
-                for (offset, value) in values.enumerated() {
-                    try bind(value.bookSourceUrl, to: prune, at: Int32(offset + 1))
-                }
-                try stepDone(prune)
-            }
-            let statement = try prepare("""
-                INSERT INTO book_sources(
-                    book_source_url, book_source_group, custom_order, enabled, position, payload
-                ) VALUES(?, ?, ?, ?, ?, ?)
-                ON CONFLICT(book_source_url) DO UPDATE SET
-                    book_source_group = excluded.book_source_group,
-                    custom_order = excluded.custom_order,
-                    enabled = excluded.enabled,
-                    position = excluded.position,
-                    payload = excluded.payload
-                """)
-            defer { sqlite3_finalize(statement) }
-            for (position, value) in values.enumerated() {
-                sqlite3_reset(statement)
-                sqlite3_clear_bindings(statement)
-                try bind(value.bookSourceUrl, to: statement, at: 1)
-                if let group = value.bookSourceGroup { try bind(group, to: statement, at: 2) }
-                else { sqlite3_bind_null(statement, 2) }
-                sqlite3_bind_int64(statement, 3, Int64(value.customOrder))
-                sqlite3_bind_int(statement, 4, value.enabled ? 1 : 0)
-                sqlite3_bind_int64(statement, 5, Int64(position))
-                try bind(try encoder.encode(value), to: statement, at: 6)
-                try stepDone(statement)
-            }
-        }
-    }
-
     public func loadBooks() throws -> [Book] {
         try load("SELECT payload FROM books ORDER BY position, book_url", as: Book.self)
     }
@@ -244,78 +200,6 @@ public actor LegadoDatabase {
         }
     }
 
-    public func loadSearchKeywords(order: SearchKeywordOrder) throws -> [SearchKeyword] {
-        let orderSQL = switch order {
-        case .usage: "usage DESC, last_use_time DESC"
-        case .lastUseTime: "last_use_time DESC, usage DESC"
-        }
-        let statement = try prepare("SELECT word, usage, last_use_time FROM search_keywords ORDER BY \(orderSQL)")
-        defer { sqlite3_finalize(statement) }
-        var result: [SearchKeyword] = []
-        while true {
-            let status = sqlite3_step(statement)
-            if status == SQLITE_DONE { return result }
-            guard status == SQLITE_ROW else { throw databaseError(.execute) }
-            result.append(.init(
-                word: columnString(statement, at: 0),
-                usage: Int(sqlite3_column_int64(statement, 1)),
-                lastUseTime: sqlite3_column_int64(statement, 2)
-            ))
-        }
-    }
-
-    public func recordSearchKeyword(_ rawWord: String, at time: Int64) throws -> SearchKeyword {
-        let word = rawWord.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !word.isEmpty else { throw LegadoDatabaseError.bind("搜索词不能为空") }
-        try transaction {
-            let statement = try prepare("""
-                INSERT INTO search_keywords(word, usage, last_use_time) VALUES(?, 1, ?)
-                ON CONFLICT(word) DO UPDATE SET
-                    usage = search_keywords.usage + 1,
-                    last_use_time = excluded.last_use_time
-                """)
-            defer { sqlite3_finalize(statement) }
-            try bind(word, to: statement, at: 1)
-            sqlite3_bind_int64(statement, 2, time)
-            try stepDone(statement)
-        }
-        let statement = try prepare("SELECT usage, last_use_time FROM search_keywords WHERE word = ?")
-        defer { sqlite3_finalize(statement) }
-        try bind(word, to: statement, at: 1)
-        guard sqlite3_step(statement) == SQLITE_ROW else { throw databaseError(.execute) }
-        return .init(
-            word: word,
-            usage: Int(sqlite3_column_int64(statement, 0)),
-            lastUseTime: sqlite3_column_int64(statement, 1)
-        )
-    }
-
-    public func deleteSearchKeyword(_ word: String) throws {
-        try executeBound("DELETE FROM search_keywords WHERE word = ?", text: word)
-    }
-
-    public func deleteAllSearchKeywords() throws { try Self.execute(handle, "DELETE FROM search_keywords") }
-
-    public func importLegacySearchKeywords(_ words: [String]) throws {
-        guard try count("search_keywords") == 0, !words.isEmpty else { return }
-        let now: Int64 = 0
-        try transaction {
-            let statement = try prepare(
-                "INSERT OR IGNORE INTO search_keywords(word, usage, last_use_time) VALUES(?, 1, ?)"
-            )
-            defer { sqlite3_finalize(statement) }
-            for (offset, rawWord) in words.enumerated() {
-                let word = rawWord.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !word.isEmpty else { continue }
-                sqlite3_reset(statement)
-                sqlite3_clear_bindings(statement)
-                try bind(word, to: statement, at: 1)
-                sqlite3_bind_int64(statement, 2, now - Int64(offset))
-                try stepDone(statement)
-            }
-        }
-    }
-
     public func cacheValue(for key: String, now: Int64) throws -> String? {
         let statement = try prepare(
             "SELECT value FROM caches WHERE `key` = ? AND (deadline = 0 OR deadline > ?)"
@@ -342,19 +226,6 @@ public actor LegadoDatabase {
 
     public func deleteCache(_ key: String) throws {
         try executeBound("DELETE FROM caches WHERE `key` = ?", text: key)
-    }
-
-    public func deleteSourceVariables(_ sourceKey: String) throws {
-        let statement = try prepare("""
-            DELETE FROM caches WHERE `key` LIKE 'v_' || ? || '_%'
-                OR `key` = 'userInfo_' || ?
-                OR `key` = 'loginHeader_' || ?
-                OR `key` = 'sourceVariable_' || ?
-                OR `key` = 'infoMap_' || ?
-            """)
-        defer { sqlite3_finalize(statement) }
-        for index in 1...5 { try bind(sourceKey, to: statement, at: Int32(index)) }
-        try stepDone(statement)
     }
 
     public func clearExpiredCaches(now: Int64) throws {
@@ -401,62 +272,6 @@ public actor LegadoDatabase {
 
     public func deleteOkHTTPCookies() throws { try Self.execute(handle, "DELETE FROM cookies WHERE url LIKE '%|%'") }
 
-    public func loadSearchBooks() throws -> [SearchBook] {
-        try load("SELECT payload FROM searchBooks ORDER BY time DESC", as: SearchBook.self)
-    }
-
-    public func cachedSearchMatches(keyword: String) throws -> [SearchBook] {
-        guard !keyword.isEmpty else { return [] }
-        return try load("""
-            SELECT payload FROM searchBooks
-            WHERE instr(lower(name), lower(?1)) > 0 OR instr(lower(author), lower(?1)) > 0
-            ORDER BY CASE WHEN name = ?1 OR author = ?1 THEN 0 ELSE 1 END, time DESC
-            LIMIT 200
-            """, as: SearchBook.self, bindings: [keyword])
-    }
-
-    public func putSearchBooks(_ values: [SearchBook]) throws {
-        try transaction {
-            let statement = try prepare("""
-                INSERT INTO searchBooks(book_url, origin, name, author, time, payload)
-                VALUES(?, ?, ?, ?, ?, ?)
-                ON CONFLICT(book_url) DO UPDATE SET
-                    origin = excluded.origin,
-                    name = excluded.name,
-                    author = excluded.author,
-                    time = excluded.time,
-                    payload = excluded.payload
-                """)
-            defer { sqlite3_finalize(statement) }
-            for value in values {
-                sqlite3_reset(statement)
-                sqlite3_clear_bindings(statement)
-                try bind(value.bookURL, to: statement, at: 1)
-                try bind(value.origin, to: statement, at: 2)
-                try bind(value.name, to: statement, at: 3)
-                try bind(value.author, to: statement, at: 4)
-                sqlite3_bind_int64(statement, 5, value.time)
-                try bind(try encoder.encode(value), to: statement, at: 6)
-                try stepDone(statement)
-            }
-        }
-    }
-
-    public func deleteSearchBooks(name: String, author: String) throws {
-        let statement = try prepare("DELETE FROM searchBooks WHERE name = ? AND author = ?")
-        defer { sqlite3_finalize(statement) }
-        try bind(name, to: statement, at: 1)
-        try bind(author, to: statement, at: 2)
-        try stepDone(statement)
-    }
-
-    public func clearExpiredSearchBooks(before time: Int64) throws {
-        let statement = try prepare("DELETE FROM searchBooks WHERE time < ?")
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int64(statement, 1, time)
-        try stepDone(statement)
-    }
-
     public func loadTxtTocRules() throws -> [TxtTocRule] {
         try load("SELECT payload FROM txtTocRules ORDER BY serial_number, id", as: TxtTocRule.self)
     }
@@ -489,318 +304,13 @@ public actor LegadoDatabase {
         }
     }
 
-    public func loadRuleSubs() throws -> [RuleSub] {
-        try load("SELECT payload FROM ruleSubs ORDER BY custom_order, id", as: RuleSub.self)
-    }
-    public func replaceRuleSubs(_ values: [RuleSub]) throws {
-        try replaceAll(
-            deleteSQL: "DELETE FROM ruleSubs",
-            insertSQL: "INSERT INTO ruleSubs(id, type, custom_order, payload) VALUES(?, ?, ?, ?)",
-            values: values
-        ) { statement, value, _, data in
-            sqlite3_bind_int64(statement, 1, value.id)
-            sqlite3_bind_int64(statement, 2, Int64(value.type))
-            sqlite3_bind_int64(statement, 3, Int64(value.customOrder))
-            try self.bind(data, to: statement, at: 4)
-        }
-    }
-
-    public func loadKeyboardAssists() throws -> [KeyboardAssist] {
-        try load("SELECT payload FROM keyboardAssists ORDER BY serial_no", as: KeyboardAssist.self)
-    }
-    public func replaceKeyboardAssists(_ values: [KeyboardAssist]) throws {
-        try replaceAll(
-            deleteSQL: "DELETE FROM keyboardAssists",
-            insertSQL: "INSERT INTO keyboardAssists(type, key, serial_no, payload) VALUES(?, ?, ?, ?)",
-            values: values
-        ) { statement, value, _, data in
-            sqlite3_bind_int64(statement, 1, Int64(value.type))
-            try self.bind(value.key, to: statement, at: 2)
-            sqlite3_bind_int64(statement, 3, Int64(value.serialNo))
-            try self.bind(data, to: statement, at: 4)
-        }
-    }
-
-    public func loadServers() throws -> [Server] {
-        try load("SELECT payload FROM servers ORDER BY sort_number, id", as: Server.self)
-    }
-    public func replaceServers(_ values: [Server]) throws {
-        try replaceAll(
-            deleteSQL: "DELETE FROM servers",
-            insertSQL: "INSERT INTO servers(id, sort_number, payload) VALUES(?, ?, ?)",
-            values: values
-        ) { statement, value, _, data in
-            sqlite3_bind_int64(statement, 1, value.id)
-            sqlite3_bind_int64(statement, 2, Int64(value.sortNumber))
-            try self.bind(data, to: statement, at: 3)
-        }
-    }
-
-    public func loadRssSources() throws -> [RssSource] {
-        try load("SELECT payload FROM rssSources ORDER BY custom_order", as: RssSource.self)
-    }
-
-    public func replaceRssSources(_ values: [RssSource]) throws {
-        try replaceAll(
-            deleteSQL: "DELETE FROM rssSources",
-            insertSQL: "INSERT INTO rssSources(source_url, source_name, source_group, source_comment, enabled, custom_order, login_url, payload) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-            values: values
-        ) { statement, value, _, data in
-            try self.bind(value.sourceUrl, to: statement, at: 1)
-            try self.bind(value.sourceName, to: statement, at: 2)
-            if let group = value.sourceGroup { try self.bind(group, to: statement, at: 3) } else { sqlite3_bind_null(statement, 3) }
-            if let comment = value.sourceComment { try self.bind(comment, to: statement, at: 4) } else { sqlite3_bind_null(statement, 4) }
-            sqlite3_bind_int(statement, 5, value.enabled ? 1 : 0)
-            sqlite3_bind_int64(statement, 6, Int64(value.customOrder))
-            if let loginURL = value.loginUrl { try self.bind(loginURL, to: statement, at: 7) } else { sqlite3_bind_null(statement, 7) }
-            try self.bind(data, to: statement, at: 8)
-        }
-    }
-
-    public func setRssSourceEnabled(_ enabled: Bool, sourceURL: String) throws {
-        try transaction {
-            let query = try prepare("SELECT payload FROM rssSources WHERE source_url = ? LIMIT 1")
-            defer { sqlite3_finalize(query) }
-            try bind(sourceURL, to: query, at: 1)
-            guard var source = try decodeFirst(query, as: RssSource.self) else { return }
-            source.enabled = enabled
-            let update = try prepare("UPDATE rssSources SET enabled = ?, payload = ? WHERE source_url = ?")
-            defer { sqlite3_finalize(update) }
-            sqlite3_bind_int(update, 1, enabled ? 1 : 0)
-            try bind(try encoder.encode(source), to: update, at: 2)
-            try bind(sourceURL, to: update, at: 3)
-            try stepDone(update)
-        }
-    }
-
-    public func removeRssSource(sourceURL: String) throws {
-        try transaction {
-            try executeBound("DELETE FROM rssSources WHERE source_url = ?", text: sourceURL)
-            try removeRssArticles(origin: sourceURL)
-            try deleteSourceVariables(sourceURL)
-        }
-    }
-
-    public func loadRssArticles(origin: String, sort: String) throws -> [RssArticle] {
-        let statement = try prepare("SELECT a.payload, EXISTS(SELECT 1 FROM rssReadRecords r WHERE r.record = a.link) FROM rssArticles a WHERE a.origin = ? AND a.sort = ? ORDER BY a.article_order DESC")
-        defer { sqlite3_finalize(statement) }
-        try bind(origin, to: statement, at: 1)
-        try bind(sort, to: statement, at: 2)
-        var result: [RssArticle] = []
-        while true {
-            let status = sqlite3_step(statement)
-            if status == SQLITE_DONE { return result }
-            guard status == SQLITE_ROW else { throw databaseError(.execute) }
-            guard let bytes = sqlite3_column_blob(statement, 0) else { throw LegadoDatabaseError.decode("RSS文章记录缺少payload") }
-            var article = try decoder.decode(RssArticle.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0))))
-            article.read = sqlite3_column_int(statement, 1) != 0
-            result.append(article)
-        }
-    }
-
-    public func findRssArticle(origin: String, link: String, sort: String? = nil) throws -> RssArticle? {
-        let sql = sort == nil
-            ? "SELECT payload FROM rssArticles WHERE origin = ? AND link = ? LIMIT 1"
-            : "SELECT payload FROM rssArticles WHERE origin = ? AND link = ? AND sort = ? LIMIT 1"
-        let statement = try prepare(sql)
-        defer { sqlite3_finalize(statement) }
-        try bind(origin, to: statement, at: 1); try bind(link, to: statement, at: 2)
-        if let sort { try bind(sort, to: statement, at: 3) }
-        return try decodeFirst(statement, as: RssArticle.self)
-    }
-
-    public func replaceRssArticles(_ values: [RssArticle], origin: String, sort: String) throws {
-        try transaction {
-            let delete = try prepare("DELETE FROM rssArticles WHERE origin = ? AND sort = ?")
-            defer { sqlite3_finalize(delete) }
-            try bind(origin, to: delete, at: 1); try bind(sort, to: delete, at: 2); try stepDone(delete)
-            try insertRssArticles(values, conflict: "REPLACE")
-        }
-    }
-
-    public func appendRssArticles(_ values: [RssArticle]) throws {
-        try transaction { try insertRssArticles(values, conflict: "IGNORE") }
-    }
-
-    public func putRssArticles(_ values: [RssArticle]) throws {
-        try transaction { try insertRssArticles(values, conflict: "REPLACE") }
-    }
-
-    public func updateRssArticles(_ values: [RssArticle]) throws {
-        try transaction {
-            let statement = try prepare("UPDATE rssArticles SET article_order = ?, payload = ? WHERE origin = ? AND link = ? AND sort = ?")
-            defer { sqlite3_finalize(statement) }
-            for value in values {
-                sqlite3_reset(statement); sqlite3_clear_bindings(statement)
-                sqlite3_bind_int64(statement, 1, value.order); try bind(try encoder.encode(value), to: statement, at: 2)
-                try bind(value.origin, to: statement, at: 3); try bind(value.link, to: statement, at: 4)
-                try bind(value.sort, to: statement, at: 5); try stepDone(statement)
-            }
-        }
-    }
-
-    public func updateRssArticleOrigin(from oldOrigin: String, to origin: String) throws {
-        let statement = try prepare("SELECT payload FROM rssArticles WHERE origin = ?")
-        defer { sqlite3_finalize(statement) }
-        try bind(oldOrigin, to: statement, at: 1)
-        var values = try decodeRows(statement, as: RssArticle.self)
-        values.indices.forEach { values[$0].origin = origin }
-        try transaction {
-            let update = try prepare("UPDATE rssArticles SET origin = ?, payload = ? WHERE origin = ? AND link = ? AND sort = ?")
-            defer { sqlite3_finalize(update) }
-            for value in values {
-                sqlite3_reset(update); sqlite3_clear_bindings(update)
-                try bind(origin, to: update, at: 1); try bind(try encoder.encode(value), to: update, at: 2)
-                try bind(oldOrigin, to: update, at: 3); try bind(value.link, to: update, at: 4)
-                try bind(value.sort, to: update, at: 5); try stepDone(update)
-            }
-        }
-    }
-
-    public func clearOldRssArticles(origin: String, sort: String, before order: Int64) throws {
-        let statement = try prepare("DELETE FROM rssArticles WHERE origin = ? AND sort = ? AND article_order < ?")
-        defer { sqlite3_finalize(statement) }
-        try bind(origin, to: statement, at: 1); try bind(sort, to: statement, at: 2)
-        sqlite3_bind_int64(statement, 3, order); try stepDone(statement)
-    }
-
-    public func removeRssArticles(origin: String) throws {
-        try executeBound("DELETE FROM rssArticles WHERE origin = ?", text: origin)
-    }
-
-    public func loadRssReadRecords() throws -> [RssReadRecord] {
-        try load("SELECT payload FROM rssReadRecords ORDER BY read_time DESC", as: RssReadRecord.self)
-    }
-
-    public func appendRssReadRecords(_ values: [RssReadRecord]) throws {
-        try transaction {
-            let statement = try prepare("INSERT OR IGNORE INTO rssReadRecords(record, origin, read_time, payload) VALUES(?, ?, ?, ?)")
-            defer { sqlite3_finalize(statement) }
-            for value in values {
-                sqlite3_reset(statement); sqlite3_clear_bindings(statement)
-                try bind(value.record, to: statement, at: 1); try bind(value.origin, to: statement, at: 2)
-                if let time = value.readTime { sqlite3_bind_int64(statement, 3, time) } else { sqlite3_bind_null(statement, 3) }
-                try bind(try encoder.encode(value), to: statement, at: 4); try stepDone(statement)
-            }
-        }
-    }
-
-    public func updateRssReadRecords(_ values: [RssReadRecord]) throws {
-        try transaction {
-            let statement = try prepare("UPDATE rssReadRecords SET origin = ?, read_time = ?, payload = ? WHERE record = ?")
-            defer { sqlite3_finalize(statement) }
-            for value in values {
-                sqlite3_reset(statement); sqlite3_clear_bindings(statement)
-                try bind(value.origin, to: statement, at: 1)
-                if let time = value.readTime { sqlite3_bind_int64(statement, 2, time) } else { sqlite3_bind_null(statement, 2) }
-                try bind(try encoder.encode(value), to: statement, at: 3); try bind(value.record, to: statement, at: 4)
-                try stepDone(statement)
-            }
-        }
-    }
-
-    public func findRssReadRecord(record: String, origin: String) throws -> RssReadRecord? {
-        let statement = try prepare("SELECT payload FROM rssReadRecords WHERE record = ? AND origin = ? LIMIT 1")
-        defer { sqlite3_finalize(statement) }
-        try bind(record, to: statement, at: 1); try bind(origin, to: statement, at: 2)
-        return try decodeFirst(statement, as: RssReadRecord.self)
-    }
-
-    public func clearRssReadRecords() throws { try Self.execute(handle, "DELETE FROM rssReadRecords") }
-
-    public func removeRssReadRecords(origin: String) throws {
-        try executeBound("DELETE FROM rssReadRecords WHERE origin = ?", text: origin)
-    }
-
-    public func loadRssStars() throws -> [RssStar] {
-        try load("SELECT payload FROM rssStars ORDER BY star_time DESC", as: RssStar.self)
-    }
-
-    public func replaceRssStars(_ values: [RssStar]) throws {
-        try replaceAll(
-            deleteSQL: "DELETE FROM rssStars",
-            insertSQL: "INSERT INTO rssStars(origin, link, star_time, group_name, payload) VALUES(?, ?, ?, ?, ?)",
-            values: values
-        ) { statement, value, _, data in
-            try self.bind(value.origin, to: statement, at: 1); try self.bind(value.link, to: statement, at: 2)
-            sqlite3_bind_int64(statement, 3, value.starTime); try self.bind(value.group, to: statement, at: 4)
-            try self.bind(data, to: statement, at: 5)
-        }
-    }
-
-    public func updateRssStars(_ values: [RssStar]) throws {
-        try transaction {
-            let statement = try prepare("INSERT OR REPLACE INTO rssStars(origin, link, star_time, group_name, payload) VALUES(?, ?, ?, ?, ?)")
-            defer { sqlite3_finalize(statement) }
-            for value in values {
-                sqlite3_reset(statement); sqlite3_clear_bindings(statement)
-                try bind(value.origin, to: statement, at: 1); try bind(value.link, to: statement, at: 2)
-                sqlite3_bind_int64(statement, 3, value.starTime); try bind(value.group, to: statement, at: 4)
-                try bind(try encoder.encode(value), to: statement, at: 5); try stepDone(statement)
-            }
-        }
-    }
-
-    public func findRssStar(origin: String, link: String) throws -> RssStar? {
-        let statement = try prepare("SELECT payload FROM rssStars WHERE origin = ? AND link = ? LIMIT 1")
-        defer { sqlite3_finalize(statement) }
-        try bind(origin, to: statement, at: 1); try bind(link, to: statement, at: 2)
-        return try decodeFirst(statement, as: RssStar.self)
-    }
-
-    public func removeRssStars(origin: String, link: String? = nil) throws {
-        let sql = link == nil ? "DELETE FROM rssStars WHERE origin = ?" : "DELETE FROM rssStars WHERE origin = ? AND link = ?"
-        let statement = try prepare(sql)
-        defer { sqlite3_finalize(statement) }
-        try bind(origin, to: statement, at: 1); if let link { try bind(link, to: statement, at: 2) }
-        try stepDone(statement)
-    }
-
-    public func removeRssStars(group: String) throws { try executeBound("DELETE FROM rssStars WHERE group_name = ?", text: group) }
-    public func clearRssStars() throws { try Self.execute(handle, "DELETE FROM rssStars") }
-
-    public func updateRssStarOrigin(from oldOrigin: String, to origin: String) throws {
-        let statement = try prepare("SELECT payload FROM rssStars WHERE origin = ?")
-        defer { sqlite3_finalize(statement) }
-        try bind(oldOrigin, to: statement, at: 1)
-        var values = try decodeRows(statement, as: RssStar.self)
-        values.indices.forEach { values[$0].origin = origin }
-        try transaction {
-            let update = try prepare("UPDATE rssStars SET origin = ?, payload = ? WHERE origin = ? AND link = ?")
-            defer { sqlite3_finalize(update) }
-            for value in values {
-                sqlite3_reset(update); sqlite3_clear_bindings(update)
-                try bind(origin, to: update, at: 1); try bind(try encoder.encode(value), to: update, at: 2)
-                try bind(oldOrigin, to: update, at: 3); try bind(value.link, to: update, at: 4)
-                try stepDone(update)
-            }
-        }
-    }
-
-    private func insertRssArticles(_ values: [RssArticle], conflict: String) throws {
-        let statement = try prepare("INSERT OR \(conflict) INTO rssArticles(origin, link, sort, article_order, payload) VALUES(?, ?, ?, ?, ?)")
-        defer { sqlite3_finalize(statement) }
-        for value in values {
-            sqlite3_reset(statement); sqlite3_clear_bindings(statement)
-            try bind(value.origin, to: statement, at: 1); try bind(value.link, to: statement, at: 2)
-            try bind(value.sort, to: statement, at: 3); sqlite3_bind_int64(statement, 4, value.order)
-            try bind(try encoder.encode(value), to: statement, at: 5); try stepDone(statement)
-        }
-    }
-
     public func importLegacyJSON(
-        bookSourcesURL: URL?,
         booksURL: URL?,
         chaptersDirectory: URL? = nil,
         bookGroupsURL: URL? = nil,
         bookmarksURL: URL? = nil,
         readRecordsURL: URL? = nil
     ) throws {
-        if try count("book_sources") == 0,
-           let bookSourcesURL,
-           FileManager.default.fileExists(atPath: bookSourcesURL.path) {
-            try replaceBookSources(decoder.decode([BookSource].self, from: Data(contentsOf: bookSourcesURL)))
-        }
         if try count("books") == 0,
            let booksURL,
            FileManager.default.fileExists(atPath: booksURL.path) {
@@ -1099,19 +609,6 @@ public actor LegadoDatabase {
         }
     }
 
-    private func decodeFirst<T: Decodable>(_ statement: OpaquePointer, as type: T.Type) throws -> T? {
-        let status = sqlite3_step(statement)
-        if status == SQLITE_DONE { return nil }
-        guard status == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 0) else {
-            throw databaseError(.execute)
-        }
-        do {
-            return try decoder.decode(T.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0))))
-        } catch {
-            throw LegadoDatabaseError.decode(error.localizedDescription)
-        }
-    }
-
     private func replaceAll<T: Encodable & Sendable>(
         deleteSQL: String,
         insertSQL: String,
@@ -1143,12 +640,7 @@ public actor LegadoDatabase {
     }
 
     private func count(_ table: String) throws -> Int64 {
-        let allowed = [
-            "book_sources", "books", "chapters", "book_groups", "bookmarks", "read_records",
-            "search_keywords", "caches", "cookies", "searchBooks"
-            , "txtTocRules", "ruleSubs", "keyboardAssists", "servers",
-            "rssSources", "rssArticles", "rssReadRecords", "rssStars"
-        ]
+        let allowed = ["books", "chapters", "book_groups", "bookmarks", "read_records"]
         guard allowed.contains(table) else { throw LegadoDatabaseError.execute("非法表名") }
         let statement = try prepare("SELECT COUNT(*) FROM \(table)")
         defer { sqlite3_finalize(statement) }
@@ -1228,20 +720,6 @@ public actor LegadoDatabase {
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 }
 
-public actor SQLiteBookSourceRepository: BookSourceRepository {
-    private let database: LegadoDatabase
-    private let legacyFileURL: URL?
-    public init(database: LegadoDatabase, legacyFileURL: URL? = nil) {
-        self.database = database
-        self.legacyFileURL = legacyFileURL
-    }
-    public func load() async throws -> [BookSource] {
-        try await database.importLegacyJSON(bookSourcesURL: legacyFileURL, booksURL: nil)
-        return try await database.loadBookSources()
-    }
-    public func save(_ sources: [BookSource]) async throws { try await database.replaceBookSources(sources) }
-}
-
 public actor SQLiteBookRepository: SourceSwitchBookRepository {
     private let database: LegadoDatabase
     private let legacyFileURL: URL?
@@ -1250,7 +728,7 @@ public actor SQLiteBookRepository: SourceSwitchBookRepository {
         self.legacyFileURL = legacyFileURL
     }
     public func load() async throws -> [Book] {
-        try await database.importLegacyJSON(bookSourcesURL: nil, booksURL: legacyFileURL)
+        try await database.importLegacyJSON(booksURL: legacyFileURL)
         return try await database.loadBooks()
     }
     public func save(_ books: [Book]) async throws { try await database.replaceBooks(books) }
@@ -1268,7 +746,6 @@ public actor SQLiteBookChapterRepository: BookChapterRepository {
     }
     public func load(bookURL: String) async throws -> [BookChapter] {
         try await database.importLegacyJSON(
-            bookSourcesURL: nil,
             booksURL: nil,
             chaptersDirectory: legacyDirectory
         )
@@ -1315,7 +792,6 @@ public actor SQLiteReadingActivityRepository: ReadingActivityRepository {
 
     private func migrate() async throws {
         try await database.importLegacyJSON(
-            bookSourcesURL: nil,
             booksURL: nil,
             bookmarksURL: legacyBookmarksURL,
             readRecordsURL: legacyRecordsURL
@@ -1332,7 +808,6 @@ public actor SQLiteBookGroupRepository: BookGroupRepository {
     }
     public func load() async throws -> [BookGroup] {
         try await database.importLegacyJSON(
-            bookSourcesURL: nil,
             booksURL: nil,
             bookGroupsURL: legacyFileURL
         )

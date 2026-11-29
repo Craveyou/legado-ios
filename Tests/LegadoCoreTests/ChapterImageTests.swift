@@ -65,60 +65,6 @@ struct ChapterImageTests {
         #expect(parser.blocks(in: "<img src='javascript:bad()'><img src='file:///tmp/a.jpg'>", baseURL: base).isEmpty)
     }
 
-    @Test(arguments: [0, 2, 3]) func ruleOutputAndNextPageUseEachFinalURL(type: Int) async throws {
-        var source = BookSource(bookSourceUrl: "https://comic.invalid", bookSourceName: "漫画测试")
-        source.bookSourceType = type
-        var rule = ContentRule()
-        rule.content = ".page@img@data-original"
-        rule.nextContentUrl = ".next@href"
-        rule.imageStyle = "FULL"
-        source.ruleContent = rule
-        let second = "https://comic.invalid/redirected/next"
-        let transport = ComicTransport(pages: [
-            base.absoluteString: .init(data: Data("<div class='page'><img data-original='01'></div><a class='next' href='next'>下一页</a>".utf8), statusCode: 200, headers: [:], finalURL: URL(string: "https://comic.invalid/redirected/first")!),
-            second: .init(data: Data("<div class='page'><img data-original='/pages/02.jpg'></div>".utf8), statusCode: 200, headers: [:], finalURL: URL(string: second)!)
-        ])
-        // A relative extensionless address is deliberately emitted as ./01.
-        rule.content = ".page@img@data-original\n@js:result == '01' ? './01' : result"
-        source.ruleContent = rule
-        let book = Book(bookUrl: "https://comic.invalid/book", name: "测试漫画", origin: source.id)
-        let chapter = BookChapter(url: base.absoluteString, title: "第一话", bookUrl: book.bookUrl, index: 0)
-        let report = await NetworkBookService(transport: transport).loadContent(book: book, chapter: chapter, source: source)
-        #expect(report.diagnostics.isEmpty)
-        #expect(ChapterImageParser().blocks(in: report.content, baseURL: base).map(\.content) == [
-            .image("https://comic.invalid/redirected/01"), .image("https://comic.invalid/pages/02.jpg")
-        ])
-    }
-
-    @Test(arguments: [
-        ".page@img@data-original\n@js:result.split('\\n').map(x=>'<img src=\\\"'+x+'\\\">').join('\\n')",
-        ".page@img@html",
-        "$.results..contents[*].url\n@js:result.split('\\n').map(x=>'<img src=\"'+x+','+JSON.stringify({headers:{Referer:baseUrl}})+'\">').join('\\n')"
-    ]) func importsPublicRuleShapesAndLoadsImageChapters(rule: String) async throws {
-        let document: [String: Any] = ["bookSourceUrl": "https://comic.invalid", "bookSourceName": "合成漫画源", "bookSourceType": 0,
-            "ruleContent": ["content": rule, "imageStyle": "FULL"]]
-        let imported = try BookSourceImporter().inspect(JSONSerialization.data(withJSONObject: document))
-        #expect(imported.rejected.isEmpty)
-        let source = try #require(imported.sources.first)
-        let response = rule.hasPrefix("$.")
-            ? #"{"results":[{"contents":[{"url":"/01.jpg"},{"url":"/02.jpg"}]}]}"#
-            : "<div class='page'><img data-original='/01.jpg'><img data-original='/02.jpg'></div>"
-        let transport = ComicTransport(pages: [base.absoluteString:
-            .init(data: Data(response.utf8), statusCode: 200, headers: [:], finalURL: base)])
-        let book = Book(bookUrl: "https://comic.invalid/book", name: "漫画", origin: source.id)
-        let chapter = BookChapter(url: base.absoluteString, title: "第一话", bookUrl: book.bookUrl, index: 0)
-        let report = await NetworkBookService(transport: transport).loadContent(book: book, chapter: chapter, source: source)
-        #expect(report.diagnostics.isEmpty)
-        let blocks = ChapterImageParser().blocks(in: report.content, baseURL: base)
-        #expect(blocks.count == 2)
-        for (index, block) in blocks.enumerated() {
-            guard case .image(let address) = block.content else { Issue.record("Not an image"); continue }
-            let request = try LegadoURLBuilder().prepare(address)
-            #expect(request.url.absoluteString == "https://comic.invalid/0\(index + 1).jpg")
-            if rule.hasPrefix("$.") { #expect(request.headers["Referer"] == base.absoluteString) }
-        }
-    }
-
     @Test func htmlWrapperDoesNotBecomeAnExtraImage() {
         let parser = ChapterImageParser()
         let html = "<div>\n<img data-original='/page.jpg'>\n</div>"
