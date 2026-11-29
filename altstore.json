@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.15",
+          "buildVersion": "102",
+          "date": "2026-11-29",
+          "localizedDescription": "build 102（0.2.15）：继续阅读电影海报保持原大小，修正溢出标签的位置问题。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b102/Legado-panda-reader-b102-poster-clip-unsigned.ipa",
+          "size": 25467615,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.14",
           "buildVersion": "101",
           "date": "2026-11-29",

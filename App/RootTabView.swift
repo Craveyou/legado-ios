@@ -637,7 +637,8 @@ private struct LNContinueReadingArtwork: View {
     @State private var image: UIImage?
 
     var body: some View {
-        // b101：精确还原 b97 构建的海报尺寸（用户指定的版本）
+        // b102：保持 b97 的「撑满标签」画面大小，只修位置——
+        // 尺寸约束与裁剪放在容器上，图片居中填满 72×104，不再溢出到标签外
         ZStack {
             ReadingTheme.canvas
             if let image {
@@ -648,6 +649,8 @@ private struct LNContinueReadingArtwork: View {
                     .foregroundStyle(ReadingTheme.accent.opacity(0.55))
             }
         }
+        .frame(width: 72, height: 104)
+        .clipped()
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
