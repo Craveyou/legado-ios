@@ -220,16 +220,13 @@ struct LNReaderView: View {
                 proxy.scrollTo(LNReaderView.topAnchorID, anchor: .top)
             }
             // b97：内容就绪后按锚点恢复上次章内位置（进入阅读器时读一次）
-            .onChange(of: content?.chapter.path) { _ in
+            .task(id: content.chapter.path) {
                 guard let fraction = initialScrollFraction,
-                      let loaded = content,
-                      let anchor = restoreAnchor(for: fraction, content: loaded) else { return }
+                      let anchor = restoreAnchor(for: fraction, content: content) else { return }
                 initialScrollFraction = nil   // 只恢复一次
-                Task { @MainActor in
-                    // 等 LazyVStack 完成一帧布局，锚点才可被 ScrollViewReader 定位
-                    try? await Task.sleep(nanoseconds: 80_000_000)
-                    withAnimation(nil) { proxy.scrollTo(anchor, anchor: .top) }
-                }
+                // 等 LazyVStack 完成一帧布局，锚点才可被 ScrollViewReader 定位
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                withAnimation(nil) { proxy.scrollTo(anchor, anchor: .top) }
             }
             // 大图退出（X / 上滑 / 末页再滑）：定位到退出时的那张图
             .onChange(of: previewExitAnchor) { anchor in
