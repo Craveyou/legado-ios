@@ -39,25 +39,16 @@ struct LNReaderView: View {
     /// 图文混排结果只算一次：放在 body 里的话，每次状态变化都要重跑一遍正则解析
     @State private var flow: [LNInlineFlow.Block] = []
 
-    /// b96：进入阅读器时读一次章内滚动比例；章内「下一章」换章不从旧位置恢复
-    @State private var initialScrollFraction: Double? = nil
-    /// 滚动位置上报节流：只在比例变化超过 1% 时落盘（由桥接内部再做）
-    private func persistScroll(_ fraction: Double) {
+    /// b98：章内精确滚动像素（进入时读一次；章内「下一章」换章从顶部）
+    @State private var initialScrollOffset: Double? = nil
+    /// 桥接上报滚动：比例与像素都落盘（像素用于精确恢复）
+    private func persistScroll(fraction: Double, offset: Double) {
         LNReadingTracker.saveScroll(source: source, bookPath: book.path,
                                     chapterPath: displayChapter.path,
                                     fraction: fraction)
-    }
-
-    /// b97：把滚动比例映射到内容锚点，用 SwiftUI 原生 scrollTo 恢复
-    /// （KVO setContentOffset 会被 SwiftUI 布局重置，改用锚点更可靠）
-    private func restoreAnchor(for fraction: Double, content: LNChapterContent) -> String? {
-        let total = content.paragraphs.count + content.images.count + content.avMedia.count
-        guard total > 0 else { return nil }
-        let index = min(max(Int(Double(total) * min(max(fraction, 0), 1)), 0), total - 1)
-        if index < content.paragraphs.count { return "ln-p-\(index)" }
-        let imageIndex = index - content.paragraphs.count
-        if imageIndex < content.images.count { return imageAnchor(content.images[imageIndex]) }
-        return avAnchor(content.avMedia[imageIndex - content.images.count])
+        LNReadingTracker.saveScrollOffset(source: source, bookPath: book.path,
+                                          chapterPath: displayChapter.path,
+                                          offset: offset)
     }
 
     // 排版偏好（持久化，正文与图文章共用）
@@ -115,7 +106,8 @@ struct LNReaderView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 // b96：章内滚动位置桥接（透明、零尺寸），负责按比例记录与恢复
-                LNScrollFractionBridge(onFraction: persistScroll)
+                LNScrollFractionBridge(restoreOffset: initialScrollOffset,
+                                       onScroll: persistScroll)
                 LazyVStack(alignment: .leading, spacing: 14) {
                     // 换章后滚动回顶部的锚点
                     Color.clear.frame(height: 0).id(LNReaderView.topAnchorID)
@@ -214,19 +206,10 @@ struct LNReaderView: View {
                 .padding(.vertical, 14)
             }
             // 原地换章后把滚动位置拉回顶部（内容替换不会自动复位）；
-            // 清掉首章的恢复比例，避免把上一章的位置套到新章上
+            // 清掉首章的恢复位置，避免把上一章的位置套到新章上
             .onChange(of: displayChapter.id) { _ in
-                initialScrollFraction = nil
+                initialScrollOffset = nil
                 proxy.scrollTo(LNReaderView.topAnchorID, anchor: .top)
-            }
-            // b97：内容就绪后按锚点恢复上次章内位置（进入阅读器时读一次）
-            .task(id: content.chapter.path) {
-                guard let fraction = initialScrollFraction,
-                      let anchor = restoreAnchor(for: fraction, content: content) else { return }
-                initialScrollFraction = nil   // 只恢复一次
-                // 等 LazyVStack 完成一帧布局，锚点才可被 ScrollViewReader 定位
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                withAnimation(nil) { proxy.scrollTo(anchor, anchor: .top) }
             }
             // 大图退出（X / 上滑 / 末页再滑）：定位到退出时的那张图
             .onChange(of: previewExitAnchor) { anchor in
@@ -280,9 +263,9 @@ struct LNReaderView: View {
     }
 
     private func load() async {
-        // b96：只在首次进入时读章内位置；章内「下一章」换章从顶部开始
-        if initialScrollFraction == nil {
-            initialScrollFraction = LNReadingTracker.scrollFraction(
+        // b98：只在首次进入时读章内精确位置；章内「下一章」换章从顶部开始
+        if initialScrollOffset == nil {
+            initialScrollOffset = LNReadingTracker.scrollOffset(
                 source: source, bookPath: book.path, chapterPath: displayChapter.path)
         }
         // 换章先清旧内容：避免原地换章时短暂停留在上一章的正文上
@@ -917,10 +900,13 @@ private final class LNPagingController<Page: View>: UIViewController, UIScrollVi
 /// 布局重置），而是由 LNReaderView 用 ScrollViewReader 按锚点 scrollTo。
 /// iOS 15 没有 `.onScrollGeometryChange`，记录侧只能走 UIKit KVO。
 private struct LNScrollFractionBridge: UIViewRepresentable {
-    let onFraction: (Double) -> Void
+    /// 进入时恢复的精确像素（nil = 从顶部）
+    let restoreOffset: Double?
+    /// 回调：(比例, 精确像素)
+    let onScroll: (Double, Double) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onFraction: onFraction)
+        Coordinator(onScroll: onScroll)
     }
 
     func makeUIView(context: Context) -> UIView {
@@ -928,7 +914,9 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
     }
 
     func updateUIView(_: UIView, context: Context) {
-        context.coordinator.onFraction = onFraction
+        context.coordinator.onScroll = onScroll
+        context.coordinator.restoreOffset = restoreOffset
+        context.coordinator.scheduleRestore()
     }
 
     static func dismantleUIView(_: UIView, coordinator: Coordinator) {
@@ -963,11 +951,36 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
         weak var scrollView: UIScrollView?
         private var offsetObservation: NSKeyValueObservation?
         private var sizeObservation: NSKeyValueObservation?
-        var onFraction: (Double) -> Void
-        private var lastReported: Double = -1
+        var onScroll: (Double, Double) -> Void
+        var restoreOffset: Double?
+        private var lastReportedOffset: Double = -1
+        private var didRestore = false
+        private var restoreTask: Task<Void, Never>?
+        private var restoreAttempt = 0
 
-        init(onFraction: @escaping (Double) -> Void) {
-            self.onFraction = onFraction
+        init(onScroll: @escaping (Double, Double) -> Void) {
+            self.onScroll = onScroll
+        }
+
+        /// 内容尺寸在图片解码 / LazyVStack 布局时会变化，分几次延迟重试恢复，
+        /// 最后一次覆盖 SwiftUI 可能的布局重置（b98）
+        func scheduleRestore() {
+            guard !didRestore, let target = restoreOffset, target > 0,
+                  scrollView != nil, restoreTask == nil else { return }
+            restoreTask = Task { @MainActor in
+                for delay in [80, 200, 450, 800] {
+                    try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+                    guard !Task.isCancelled, let scroll = scrollView else { return }
+                    let maxY = Double(scroll.contentSize.height - scroll.bounds.height)
+                    guard maxY > 1 else { continue }
+                    let bounded = min(max(target, 0), maxY)
+                    scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x,
+                                                    y: CGFloat(bounded)), animated: false)
+                    lastReportedOffset = bounded
+                    restoreAttempt += 1
+                }
+                didRestore = true
+            }
         }
 
         func attach(to view: UIView) {
@@ -987,11 +1000,17 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
             }
             sizeObservation = scroll.observe(\.contentSize, options: [.new]) {
                 [weak self] scrollView, _ in
-                Task { @MainActor in self?.report(scrollView) }
+                Task { @MainActor in
+                    self?.scheduleRestore()
+                    self?.report(scrollView)
+                }
             }
+            scheduleRestore()
         }
 
         func detach() {
+            restoreTask?.cancel()
+            restoreTask = nil
             offsetObservation?.invalidate()
             sizeObservation?.invalidate()
             offsetObservation = nil
@@ -1000,12 +1019,12 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
         }
 
         private func report(_ scroll: UIScrollView) {
-            let maxY = scroll.contentSize.height - scroll.bounds.height
-            guard maxY > 1 else { return }
-            let fraction = Double(scroll.contentOffset.y / maxY)
-            guard abs(fraction - lastReported) > 0.01 else { return }
-            lastReported = fraction
-            onFraction(fraction)
+            let offset = Double(scroll.contentOffset.y)
+            // 像素级记录：变化超过 2pt 才上报（比比例更精确，图片长的章节不会失真）
+            guard abs(offset - lastReportedOffset) > 2 else { return }
+            lastReportedOffset = offset
+            let maxY = Double(scroll.contentSize.height - scroll.bounds.height)
+            onScroll(maxY > 1 ? offset / maxY : 0, offset)
         }
     }
 }

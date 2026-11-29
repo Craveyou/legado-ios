@@ -640,13 +640,18 @@ private struct LNContinueReadingArtwork: View {
         ZStack {
             ReadingTheme.canvas
             if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 72, height: 104)   // 明确约束图片自身尺寸，防止溢出标签
+                    .clipped()
             } else {
                 Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
                     .font(.system(size: 34, weight: .light))
                     .foregroundStyle(ReadingTheme.accent.opacity(0.55))
             }
         }
+        .frame(width: 72, height: 104)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -713,7 +718,6 @@ private struct LNContinueReadingCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             LNContinueReadingArtwork(record: record)
-                .frame(width: 72, height: 104)
                 .accessibilityHidden(true)
         }
         .padding(20)

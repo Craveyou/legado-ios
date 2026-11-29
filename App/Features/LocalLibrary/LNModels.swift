@@ -144,6 +144,7 @@ struct LNReadingRecord: Codable, Equatable {
 
     // b96：更细的恢复位置（旧记录缺这些字段时 Codable 自动补 nil）
     var scrollFraction: Double? // 章内滚动比例 0~1（漫画 / 整理）
+    var scrollOffset: Double?   // 章内精确滚动像素（b98：比例估算不准，改存像素）
     var playbackPath: String?   // 最近播放的媒体 path（短剧 / 整理音视频 / 电影）
     var playbackTime: Double?   // 该媒体的播放秒数
     var coverPath: String?      // 电影海报的本地缓存路径（继续阅读卡片贴海报）
@@ -179,6 +180,8 @@ enum LNReadingTracker {
             timestamp: Date().timeIntervalSince1970,
             scrollFraction: Self.scrollFraction(source: source, bookPath: book.path,
                                                 chapterPath: chapter.path),
+            scrollOffset: Self.scrollOffset(source: source, bookPath: book.path,
+                                            chapterPath: chapter.path),
             playbackPath: nil,
             playbackTime: nil,
             coverPath: nil
@@ -200,6 +203,7 @@ enum LNReadingTracker {
             isVideo: true,
             timestamp: Date().timeIntervalSince1970,
             scrollFraction: nil,
+            scrollOffset: nil,
             playbackPath: item.path,
             playbackTime: Self.playbackSeconds(source: source, path: item.path),
             coverPath: coverPath
@@ -221,6 +225,7 @@ enum LNReadingTracker {
             isVideo: true,
             timestamp: Date().timeIntervalSince1970,
             scrollFraction: nil,
+            scrollOffset: nil,
             playbackPath: item.path,
             playbackTime: Self.playbackSeconds(source: source, path: item.path),
             coverPath: nil
@@ -264,7 +269,29 @@ enum LNReadingTracker {
     static func clearScroll(source: any LNLibrarySource, bookPath: String, chapterPath: String) {
         var all = UserDefaults.standard.dictionary(forKey: scrollStoreKey) as? [String: Double] ?? [:]
         all[key(source, bookPath + "|" + chapterPath)] = nil
+        all[key(source, bookPath + "|" + chapterPath + "|offset")] = nil
         UserDefaults.standard.set(all, forKey: scrollStoreKey)
+    }
+
+    // MARK: - 章内精确滚动像素（b98：比例映射在图片长的章节误差大）
+
+    static func saveScrollOffset(source: any LNLibrarySource, bookPath: String,
+                                 chapterPath: String, offset: Double) {
+        let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
+        var all = UserDefaults.standard.dictionary(forKey: scrollStoreKey) as? [String: Double] ?? [:]
+        all[key(source, bookPath + "|" + chapterPath + "|offset")] = max(0, offset)
+        UserDefaults.standard.set(all, forKey: scrollStoreKey)
+        if var record = recent(scope), record.bookPath == bookPath,
+           record.chapterPath == chapterPath {
+            record.scrollOffset = offset
+            save(record, scope: scope)
+        }
+    }
+
+    static func scrollOffset(source: any LNLibrarySource, bookPath: String,
+                             chapterPath: String) -> Double? {
+        let all = UserDefaults.standard.dictionary(forKey: scrollStoreKey) as? [String: Double] ?? [:]
+        return all[key(source, bookPath + "|" + chapterPath + "|offset")]
     }
 
     // MARK: - 播放进度（电影 / 短剧 / 整理音视频共用）
