@@ -631,6 +631,40 @@ private struct LNContinueReadingSection: View {
     }
 }
 
+/// 继续阅读卡片封面：电影贴本地缓存的海报，其余显示分类图标
+private struct LNContinueReadingArtwork: View {
+    let record: LNReadingRecord
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            ReadingTheme.canvas
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(ReadingTheme.accent.opacity(0.55))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(ReadingTheme.separator.opacity(0.4), lineWidth: 0.5)
+        }
+        .task(id: record.coverPath) {
+            guard let path = record.coverPath, !path.isEmpty else { return }
+            let url = URL(fileURLWithPath: path)
+            guard FileManager.default.fileExists(atPath: path) else { return }
+            if let hit = LNImageLoader.shared.cached(url, maxPixel: 300) {
+                image = hit.image
+            } else if let loaded = await LNImageLoader.shared.load(url, maxPixel: 300) {
+                image = loaded.image
+            }
+        }
+    }
+}
+
 private struct LNContinueReadingCard: View {
     let record: LNReadingRecord
 
@@ -678,11 +712,8 @@ private struct LNContinueReadingCard: View {
                 .padding(.top, 16)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(ReadingTheme.accent.opacity(0.55))
+            LNContinueReadingArtwork(record: record)
                 .frame(width: 72, height: 104)
-                .background(ReadingTheme.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityHidden(true)
         }
         .padding(20)
@@ -710,6 +741,7 @@ private struct LNRecordDestination: View {
         let category: LNCategory
         let bookPath: String?
         let bookTitle: String?
+        let coverPath: String?
     }
 
     var body: some View {
@@ -719,7 +751,8 @@ private struct LNRecordDestination: View {
                 LNDirectPlayerView(item: directPlayback.item, source: source,
                                    category: directPlayback.category,
                                    bookPath: directPlayback.bookPath,
-                                   bookTitle: directPlayback.bookTitle)
+                                   bookTitle: directPlayback.bookTitle,
+                                   coverPath: directPlayback.coverPath)
             } else if let book = restoredBook, let chapter = restoredChapter {
                 LNReaderView(book: book, chapter: chapter, source: source, chapters: chapters)
             } else if let errorMessage {
@@ -745,7 +778,8 @@ private struct LNRecordDestination: View {
                 item: LNMediaItem(path: path, fileName: title, kind: .video),
                 category: LNCategory(rawValue: record.category) ?? .movie,
                 bookPath: isEpisode ? record.bookPath : nil,
-                bookTitle: isEpisode ? record.bookTitle : nil
+                bookTitle: isEpisode ? record.bookTitle : nil,
+                coverPath: record.coverPath
             )
             return
         }

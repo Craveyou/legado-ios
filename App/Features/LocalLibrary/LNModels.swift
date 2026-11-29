@@ -146,6 +146,7 @@ struct LNReadingRecord: Codable, Equatable {
     var scrollFraction: Double? // 章内滚动比例 0~1（漫画 / 整理）
     var playbackPath: String?   // 最近播放的媒体 path（短剧 / 整理音视频 / 电影）
     var playbackTime: Double?   // 该媒体的播放秒数
+    var coverPath: String?      // 电影海报的本地缓存路径（继续阅读卡片贴海报）
 
     var categoryLabel: String { LNCategory(rawValue: category)?.label ?? category }
 }
@@ -179,13 +180,15 @@ enum LNReadingTracker {
             scrollFraction: Self.scrollFraction(source: source, bookPath: book.path,
                                                 chapterPath: chapter.path),
             playbackPath: nil,
-            playbackTime: nil
+            playbackTime: nil,
+            coverPath: nil
         )
         save(record, scope: scope)
     }
 
     /// 记录一次电影播放（打开播放器即算）
-    static func recordMovie(source: any LNLibrarySource, item: LNMediaItem) {
+    static func recordMovie(source: any LNLibrarySource, item: LNMediaItem,
+                            coverPath: String? = nil) {
         let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
         let record = LNReadingRecord(
             scope: scope.rawValue,
@@ -198,7 +201,8 @@ enum LNReadingTracker {
             timestamp: Date().timeIntervalSince1970,
             scrollFraction: nil,
             playbackPath: item.path,
-            playbackTime: Self.playbackSeconds(source: source, path: item.path)
+            playbackTime: Self.playbackSeconds(source: source, path: item.path),
+            coverPath: coverPath
         )
         save(record, scope: scope)
     }
@@ -218,7 +222,8 @@ enum LNReadingTracker {
             timestamp: Date().timeIntervalSince1970,
             scrollFraction: nil,
             playbackPath: item.path,
-            playbackTime: Self.playbackSeconds(source: source, path: item.path)
+            playbackTime: Self.playbackSeconds(source: source, path: item.path),
+            coverPath: nil
         )
         save(record, scope: scope)
     }

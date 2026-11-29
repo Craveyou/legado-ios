@@ -220,7 +220,8 @@ struct LNMovieListView: View {
         LazyVGrid(columns: columns, spacing: 18) {
             ForEach(items) { movie in
                 NavigationLink {
-                    LNDirectPlayerView(item: movie, source: source, category: .movie)
+                    LNDirectPlayerView(item: movie, source: source, category: .movie,
+                                       coverPath: covers[movie.path]?.path)
                 } label: {
                     posterCell(movie)
                 }
@@ -489,6 +490,8 @@ struct LNDirectPlayerView: View {
     /// 如果是某本书里的一集，传书路径与书名；电影传 nil
     var bookPath: String?
     var bookTitle: String?
+    /// 电影海报的本地缓存路径（供继续阅读卡片贴海报）
+    var coverPath: String?
 
     @Environment(\.dismiss) private var dismiss
 
@@ -507,7 +510,8 @@ struct LNDirectPlayerView: View {
                                                 bookPath: bookPath, bookTitle: bookTitle,
                                                 item: item)
             } else {
-                LNReadingTracker.recordMovie(source: source, item: item)
+                LNReadingTracker.recordMovie(source: source, item: item,
+                                             coverPath: coverPath)
             }
         }
     }
@@ -540,6 +544,31 @@ struct LNBookListView: View {
                             bookRow(book)
                         }
                         .buttonStyle(.plain)
+                    } else if category == .shortDrama, book.chapters.count == 1,
+                              let only = book.chapters.first,
+                              only.path == book.path,
+                              only.kind == .video || only.kind == .audio {
+                        // b97：短剧「单视频文件的剧」点书名直接播放，跳过章节列表
+                        NavigationLink {
+                            LNDirectPlayerView(
+                                item: LNMediaItem(path: only.path,
+                                                  fileName: book.title,
+                                                  kind: only.kind == .audio ? .audio : .video),
+                                source: source,
+                                category: .shortDrama,
+                                bookPath: book.path,
+                                bookTitle: book.title
+                            )
+                        } label: {
+                            bookRow(book)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                Task { await deleteBook(book) }
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
                     } else {
                         NavigationLink {
                             LNChapterListView(source: source, book: book)

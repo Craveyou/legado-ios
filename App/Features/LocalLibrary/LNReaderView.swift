@@ -48,6 +48,18 @@ struct LNReaderView: View {
                                     fraction: fraction)
     }
 
+    /// b97：把滚动比例映射到内容锚点，用 SwiftUI 原生 scrollTo 恢复
+    /// （KVO setContentOffset 会被 SwiftUI 布局重置，改用锚点更可靠）
+    private func restoreAnchor(for fraction: Double, content: LNChapterContent) -> String? {
+        let total = content.paragraphs.count + content.images.count + content.avMedia.count
+        guard total > 0 else { return nil }
+        let index = min(max(Int(Double(total) * min(max(fraction, 0), 1)), 0), total - 1)
+        if index < content.paragraphs.count { return "ln-p-\(index)" }
+        let imageIndex = index - content.paragraphs.count
+        if imageIndex < content.images.count { return imageAnchor(content.images[imageIndex]) }
+        return avAnchor(content.avMedia[imageIndex - content.images.count])
+    }
+
     // 排版偏好（持久化，正文与图文章共用）
     @AppStorage("ln.reader.fontSize") private var fontSize: Double = 17
     @AppStorage("ln.reader.lineSpacing") private var lineSpacing: Double = 6
@@ -103,15 +115,14 @@ struct LNReaderView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 // b96：章内滚动位置桥接（透明、零尺寸），负责按比例记录与恢复
-                LNScrollFractionBridge(restoreFraction: initialScrollFraction,
-                                       onFraction: persistScroll)
+                LNScrollFractionBridge(onFraction: persistScroll)
                 LazyVStack(alignment: .leading, spacing: 14) {
                     // 换章后滚动回顶部的锚点
                     Color.clear.frame(height: 0).id(LNReaderView.topAnchorID)
                     if flow.isEmpty {
                         // 原排布：正文逐段 → 插图 → 章末媒体
                         ForEach(content.paragraphs.indices, id: \.self) { i in
-                            paragraphText(content.paragraphs[i])
+                            paragraphText(content.paragraphs[i]).id("ln-p-\(i)")
                         }
                         if !content.images.isEmpty {
                             sectionLabel("插图 · \(content.images.count)")
@@ -127,7 +138,7 @@ struct LNReaderView: View {
                         ForEach(flow.indices, id: \.self) { i in
                             switch flow[i] {
                             case .paragraph(let text, _, _):
-                                paragraphText(text)
+                                paragraphText(text).id("ln-p-\(i)")
                             case .inlineImage(let index):
                                 if content.images.indices.contains(index) {
                                     let item = content.images[index]
@@ -207,6 +218,18 @@ struct LNReaderView: View {
             .onChange(of: displayChapter.id) { _ in
                 initialScrollFraction = nil
                 proxy.scrollTo(LNReaderView.topAnchorID, anchor: .top)
+            }
+            // b97：内容就绪后按锚点恢复上次章内位置（进入阅读器时读一次）
+            .onChange(of: content?.chapter.path) { _ in
+                guard let fraction = initialScrollFraction,
+                      let loaded = content,
+                      let anchor = restoreAnchor(for: fraction, content: loaded) else { return }
+                initialScrollFraction = nil   // 只恢复一次
+                Task { @MainActor in
+                    // 等 LazyVStack 完成一帧布局，锚点才可被 ScrollViewReader 定位
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    withAnimation(nil) { proxy.scrollTo(anchor, anchor: .top) }
+                }
             }
             // 大图退出（X / 上滑 / 末页再滑）：定位到退出时的那张图
             .onChange(of: previewExitAnchor) { anchor in
@@ -891,13 +914,12 @@ private final class LNPagingController<Page: View>: UIViewController, UIScrollVi
     }
 }
 
-// MARK: - 章内滚动位置桥接（b96）
-/// 放进 ScrollView 里的零尺寸透明视图，向上找到宿主 UIScrollView：
-/// - 滚动时按比例（0~1）回报给阅读器落盘；
-/// - 首次内容就绪后按比例恢复上次位置（继续阅读定位到具体位置）。
-/// iOS 15 没有 `.onScrollGeometryChange`，只能走 UIKit KVO；KVO 回调切回主线程。
+// MARK: - 章内滚动位置记录（b96 / b97 修正）
+/// 放进 ScrollView 里的零尺寸透明视图，向上找到宿主 UIScrollView，
+/// 滚动时按比例（0~1）回报落盘。恢复不用 KVO setContentOffset（会被 SwiftUI
+/// 布局重置），而是由 LNReaderView 用 ScrollViewReader 按锚点 scrollTo。
+/// iOS 15 没有 `.onScrollGeometryChange`，记录侧只能走 UIKit KVO。
 private struct LNScrollFractionBridge: UIViewRepresentable {
-    let restoreFraction: Double?
     let onFraction: (Double) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -905,22 +927,38 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView(frame: .zero)
-        view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
-        // superview 链要等视图进入层级后才完整，下一拍再挂
-        Task { @MainActor in context.coordinator.attach(to: view) }
-        return view
+        LNScrollProbeView(coordinator: context.coordinator)
     }
 
     func updateUIView(_: UIView, context: Context) {
         context.coordinator.onFraction = onFraction
-        context.coordinator.restoreFraction = restoreFraction
-        context.coordinator.tryRestore()
     }
 
     static func dismantleUIView(_: UIView, coordinator: Coordinator) {
         coordinator.detach()
+    }
+
+    /// 视图进入 window 时 superview 链才完整——在这里挂 KVO（b97 修复点）
+    final class LNScrollProbeView: UIView {
+        weak var coordinator: Coordinator?
+
+        init(coordinator: Coordinator) {
+            self.coordinator = coordinator
+            super.init(frame: .zero)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("not supported") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                coordinator?.attach(to: self)
+            } else {
+                coordinator?.detach()
+            }
+        }
     }
 
     @MainActor
@@ -929,8 +967,6 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
         private var offsetObservation: NSKeyValueObservation?
         private var sizeObservation: NSKeyValueObservation?
         var onFraction: (Double) -> Void
-        var restoreFraction: Double?
-        private var didRestore = false
         private var lastReported: Double = -1
 
         init(onFraction: @escaping (Double) -> Void) {
@@ -954,12 +990,8 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
             }
             sizeObservation = scroll.observe(\.contentSize, options: [.new]) {
                 [weak self] scrollView, _ in
-                Task { @MainActor in
-                    self?.tryRestore(in: scrollView)
-                    self?.report(scrollView)
-                }
+                Task { @MainActor in self?.report(scrollView) }
             }
-            tryRestore()
         }
 
         func detach() {
@@ -967,20 +999,7 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
             sizeObservation?.invalidate()
             offsetObservation = nil
             sizeObservation = nil
-        }
-
-        /// 内容高度确定后（LazyVStack 异步布局）再按比例设 contentOffset
-        func tryRestore(in scroll: UIScrollView? = nil) {
-            guard !didRestore, let fraction = restoreFraction,
-                  let scroll = scroll ?? scrollView,
-                  scroll.contentSize.height > scroll.bounds.height + 1 else { return }
-            didRestore = true
-            let maxY = scroll.contentSize.height - scroll.bounds.height
-            scroll.setContentOffset(
-                CGPoint(x: scroll.contentOffset.x,
-                        y: maxY * CGFloat(min(max(fraction, 0), 1))),
-                animated: false)
-            lastReported = fraction
+            scrollView = nil
         }
 
         private func report(_ scroll: UIScrollView) {
