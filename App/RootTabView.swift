@@ -637,26 +637,22 @@ private struct LNContinueReadingArtwork: View {
     @State private var image: UIImage?
 
     var body: some View {
+        // b99：按海报原图比例显示——横图横着放、竖图竖着放，不裁剪不变形；
+        // 容器给最大 72×104，图片在其中等比缩放到刚好装下。
         ZStack {
-            ReadingTheme.canvas
             if let image {
                 Image(uiImage: image)
                     .resizable()
-                    .scaledToFill()
-                    .frame(width: 72, height: 104)   // 明确约束图片自身尺寸，防止溢出标签
-                    .clipped()
+                    .scaledToFit()
+                    .frame(maxWidth: 72, maxHeight: 104)
             } else {
                 Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
                     .font(.system(size: 34, weight: .light))
                     .foregroundStyle(ReadingTheme.accent.opacity(0.55))
+                    .frame(width: 72, height: 104)
             }
         }
         .frame(width: 72, height: 104)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(ReadingTheme.separator.opacity(0.4), lineWidth: 0.5)
-        }
         .task(id: record.coverPath) {
             guard let path = record.coverPath, !path.isEmpty else { return }
             let url = URL(fileURLWithPath: path)

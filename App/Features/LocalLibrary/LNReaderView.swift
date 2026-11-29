@@ -42,7 +42,9 @@ struct LNReaderView: View {
     /// b98：章内精确滚动像素（进入时读一次；章内「下一章」换章从顶部）
     @State private var initialScrollOffset: Double? = nil
     /// 桥接上报滚动：比例与像素都落盘（像素用于精确恢复）
+    /// b99：整理大类不记章内位置，继续阅读只跳到之前读的章首
     private func persistScroll(fraction: Double, offset: Double) {
+        guard book.category != .organized else { return }
         LNReadingTracker.saveScroll(source: source, bookPath: book.path,
                                     chapterPath: displayChapter.path,
                                     fraction: fraction)
@@ -264,7 +266,8 @@ struct LNReaderView: View {
 
     private func load() async {
         // b98：只在首次进入时读章内精确位置；章内「下一章」换章从顶部开始
-        if initialScrollOffset == nil {
+        // b99：整理大类只读到章首，不恢复章内位置
+        if initialScrollOffset == nil, book.category != .organized {
             initialScrollOffset = LNReadingTracker.scrollOffset(
                 source: source, bookPath: book.path, chapterPath: displayChapter.path)
         }
@@ -976,7 +979,10 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
                     let bounded = min(max(target, 0), maxY)
                     scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x,
                                                     y: CGFloat(bounded)), animated: false)
+                    // b99：恢复后的位置也要落盘——否则「进去不滑直接退出」时
+                    // 恢复位置没被记住，下次又回到第一张图
                     lastReportedOffset = bounded
+                    onScroll(bounded / maxY, bounded)
                     restoreAttempt += 1
                 }
                 didRestore = true
@@ -1019,6 +1025,10 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
         }
 
         private func report(_ scroll: UIScrollView) {
+            // b99：有恢复目标但还没恢复完时，忽略加载过程中的瞬时 offset（通常是 0）
+            // ——否则会把上次位置覆盖成 0，「进去不滑直接退出」后下次就回到第一张图。
+            // 恢复后的正确位置由 scheduleRestore 主动调 onScroll 落盘。
+            if let target = restoreOffset, target > 0, !didRestore { return }
             let offset = Double(scroll.contentOffset.y)
             // 像素级记录：变化超过 2pt 才上报（比比例更精确，图片长的章节不会失真）
             guard abs(offset - lastReportedOffset) > 2 else { return }
