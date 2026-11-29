@@ -25,7 +25,7 @@
           "date": "2026-11-29",
           "localizedDescription": "build 95（0.2.8）：漫画章节恢复原有显示方式（图片文件夹整目录算一话）；保留 b94 的短剧「剧名单视频文件」支持。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b95/Legado-panda-reader-b95-comic-revert-unsigned.ipa",
-          "size": 25448489,
+          "size": 25445941,
           "minOSVersion": "15.0"
         },
         {
