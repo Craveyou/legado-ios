@@ -46,7 +46,7 @@ enum LNContentLoader {
         // 图片话：path 指向图片文件本身时（按话命名的单张图），直接作为一张图返回；
         // 否则是图片目录，列目录装配多张图。
         if chapter.kind == .images, let last = path.split(separator: "/").last,
-           LNScanner.isImage(String(last)) {
+           LNScanner.imageExts.contains(LNScanner.ext(String(last))) {
             let name = String(last)
             let item = LNMediaItem(
                 path: path,
