@@ -169,14 +169,60 @@ struct ReaderTextView: UIViewRepresentable {
             bottom: CGFloat(paddingBottom + footerInset),
             right: CGFloat(paddingRight)
         )
-        let contentKey = text.hashValue
-        let primaryContentKey = "\(title)|\(text)".hashValue
+        var contentHasher = Hasher()
+        contentHasher.combine(text)
+        let contentKey = contentHasher.finalize()
+
+        var primaryHasher = Hasher()
+        primaryHasher.combine(title)
+        primaryHasher.combine(text)
+        let primaryContentKey = primaryHasher.finalize()
+
         let showsContinuation = effectivePageAnimation == 3 && isContinuationReady && continuationTitle != nil
         let showsPrevious = showsContinuation && isPreviousReady && previousTitle != nil
-        let adjacentContentKey = "\(showsPrevious)|\(previousTitle ?? "")|\(previousText)|\(showsContinuation)|\(continuationTitle ?? "")|\(continuationText)".hashValue
+
+        // Hash components directly instead of building a giant string that
+        // duplicates every chapter's text on each SwiftUI update.
+        var adjacentHasher = Hasher()
+        adjacentHasher.combine(showsPrevious)
+        adjacentHasher.combine(previousTitle)
+        adjacentHasher.combine(previousText)
+        adjacentHasher.combine(showsContinuation)
+        adjacentHasher.combine(continuationTitle)
+        adjacentHasher.combine(continuationText)
+        let adjacentContentKey = adjacentHasher.finalize()
+
         let displaysTitle = titleMode != 2 || isVolume
         let titlePrefix = displaysTitle && !title.isEmpty ? title + "\n" : ""
-        let styleKey = "\(contentKey)|\(adjacentContentKey)|\(title)|\(isVolume)|\(fontSize)|\(fontPath)|\(letterSpacing)|\(lineSpacing)|\(paragraphSpacing)|\(paragraphIndent)|\(paddingLeft)|\(paddingRight)|\(paddingTop)|\(paddingBottom)|\(headerInset)|\(footerInset)|\(fontWeight)|\(titleMode)|\(titleSize)|\(titleTopSpacing)|\(titleBottomSpacing)|\(underlineMode)|\(isSelectable)|\(fullJustify)|\(effectivePageAnimation)|\(foregroundColor.hash)"
+
+        var styleHasher = Hasher()
+        styleHasher.combine(contentKey)
+        styleHasher.combine(adjacentContentKey)
+        styleHasher.combine(title)
+        styleHasher.combine(isVolume)
+        styleHasher.combine(fontSize)
+        styleHasher.combine(fontPath)
+        styleHasher.combine(letterSpacing)
+        styleHasher.combine(lineSpacing)
+        styleHasher.combine(paragraphSpacing)
+        styleHasher.combine(paragraphIndent)
+        styleHasher.combine(paddingLeft)
+        styleHasher.combine(paddingRight)
+        styleHasher.combine(paddingTop)
+        styleHasher.combine(paddingBottom)
+        styleHasher.combine(headerInset)
+        styleHasher.combine(footerInset)
+        styleHasher.combine(fontWeight)
+        styleHasher.combine(titleMode)
+        styleHasher.combine(titleSize)
+        styleHasher.combine(titleTopSpacing)
+        styleHasher.combine(titleBottomSpacing)
+        styleHasher.combine(underlineMode)
+        styleHasher.combine(isSelectable)
+        styleHasher.combine(fullJustify)
+        styleHasher.combine(effectivePageAnimation)
+        styleHasher.combine(foregroundColor.hash)
+        let styleKey = styleHasher.finalize()
         if context.coordinator.styleKey != styleKey {
             if context.coordinator.shouldDeferRender(in: view) {
                 context.coordinator.needsDeferredRender = true
@@ -275,7 +321,7 @@ struct ReaderTextView: UIViewRepresentable {
         var parent: ReaderTextView
         var contentKey = 0
         var primaryContentKey = 0
-        var styleKey = ""
+        var styleKey = Int.min
         var renderedPrefixLength = 0
         var currentSectionStart = 0
         var currentBodyEnd = 0

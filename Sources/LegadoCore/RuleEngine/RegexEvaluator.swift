@@ -35,7 +35,7 @@ public struct RegexEvaluator: Sendable {
         }
         let expression: NSRegularExpression
         do {
-            expression = try NSRegularExpression(pattern: pattern)
+            expression = try RegexCache.shared.expression(for: pattern)
         } catch {
             throw RuleEngineError.malformedRule(rule: pattern, detail: error.localizedDescription)
         }
@@ -84,7 +84,7 @@ public struct RegexEvaluator: Sendable {
         }
         let expression: NSRegularExpression
         do {
-            expression = try NSRegularExpression(pattern: pattern)
+            expression = try RegexCache.shared.expression(for: pattern)
         } catch {
             if firstOnly { return replacement }
             return input.replacingOccurrences(of: pattern, with: replacement)
@@ -136,7 +136,7 @@ public struct RegexEvaluator: Sendable {
             throw RuleEngineError.resourceLimit(rule: pattern, detail: "正则超过资源限制或包含高风险嵌套量词")
         }
         let expression: NSRegularExpression
-        do { expression = try NSRegularExpression(pattern: pattern) }
+        do { expression = try RegexCache.shared.expression(for: pattern) }
         catch { throw RuleEngineError.malformedRule(rule: pattern, detail: error.localizedDescription) }
         let milliseconds = timeoutMilliseconds <= 0 ? 3_000 : min(timeoutMilliseconds, 60_000)
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(milliseconds) * 1_000_000
@@ -183,14 +183,19 @@ public struct RegexEvaluator: Sendable {
         return output
     }
 
+    private static let repeatedAtomPattern =
+        #"^(?:\?:)?(?:\\[dDsSwW]|\\[^pPkKgG0-9]|\[(?:\\.|[^\]\\])*\]|[^\[\]()\\?*+{}|^$])(?:[+*]|\{[0-9]+,\})\??$"#
+    private static let unboundedQuantifierPattern = #"^(?:[+*]|\{[0-9]+,\})(?!\+)"#
+    private static let repeatedAtomExpression = try? NSRegularExpression(pattern: repeatedAtomPattern)
+    private static let unboundedQuantifierExpression = try? NSRegularExpression(pattern: unboundedQuantifierPattern)
+
     private func hasObviousNestedQuantifier(_ pattern: String) -> Bool {
         // Reject clear cases such as (a+)+ and (\w*)*. A '+' inside a character
         // class/escape is not a quantifier, and bounded or delimited repeated
         // groups are not proof of catastrophic backtracking. Other expressions
         // remain protected by enumerateMatches' progress/deadline checks.
-        let atom = #"^(?:\?:)?(?:\\[dDsSwW]|\\[^pPkKgG0-9]|\[(?:\\.|[^\]\\])*\]|[^\[\]()\\?*+{}|^$])(?:[+*]|\{[0-9]+,\})\??$"#
-        guard let repeatedAtom = try? NSRegularExpression(pattern: atom),
-              let unbounded = try? NSRegularExpression(pattern: #"^(?:[+*]|\{[0-9]+,\})(?!\+)"#) else { return false }
+        guard let repeatedAtom = Self.repeatedAtomExpression,
+              let unbounded = Self.unboundedQuantifierExpression else { return false }
         var groups: [String.Index] = []
         var classDepth = 0
         var escaped = false
@@ -210,5 +215,31 @@ public struct RegexEvaluator: Sendable {
             }
         }
         return false
+    }
+}
+
+/// Chapter processing evaluates the same source rules against every paragraph
+/// and chapter, so compiling a pattern once per call is pure overhead.
+/// NSRegularExpression is immutable and safe for concurrent matching.
+private final class RegexCache: @unchecked Sendable {
+    static let shared = RegexCache()
+
+    private let lock = NSLock()
+    private var storage: [String: NSRegularExpression] = [:]
+    private let capacity = 512
+
+    func expression(for pattern: String) throws -> NSRegularExpression {
+        lock.lock()
+        if let cached = storage[pattern] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let compiled = try NSRegularExpression(pattern: pattern)
+        lock.lock()
+        if storage.count >= capacity { storage.removeAll(keepingCapacity: true) }
+        storage[pattern] = compiled
+        lock.unlock()
+        return compiled
     }
 }

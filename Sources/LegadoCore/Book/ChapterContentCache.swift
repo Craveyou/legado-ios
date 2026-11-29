@@ -47,6 +47,12 @@ public actor ChapterContentCache {
 
     private let directory: URL
     private let maximumTotalBytes: Int?
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+    /// Rescanning the whole cache directory on every chapter write is costly
+    /// when a reader prefetches a batch. Prune once the writes accumulate.
+    private static let pruneThresholdBytes = 8 * 1_024 * 1_024
+    private var bytesSincePrune = Int.max / 4
 
     public init(directory: URL, maximumTotalBytes: Int? = nil) {
         self.directory = directory
@@ -63,7 +69,7 @@ public actor ChapterContentCache {
         let url = fileURL(bookURL: bookURL, chapterURL: chapterURL)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
-            let value = try JSONDecoder().decode(CachedChapterContent.self, from: Data(contentsOf: url, options: .mappedIfSafe))
+            let value = try decoder.decode(CachedChapterContent.self, from: Data(contentsOf: url, options: .mappedIfSafe))
             guard value.bookURL == bookURL, value.chapterURL == chapterURL, !value.content.isEmpty else {
                 try? FileManager.default.removeItem(at: url)
                 throw ChapterContentCacheError.invalidEntry
@@ -79,21 +85,25 @@ public actor ChapterContentCache {
     }
 
     public func save(_ entry: CachedChapterContent) throws {
-        try write(entry)
+        let written = try write(entry)
+        bytesSincePrune = bytesSincePrune &+ written
+        guard bytesSincePrune >= Self.pruneThresholdBytes else { return }
         try pruneIfNeeded()
+        bytesSincePrune = 0
     }
 
-    private func write(_ entry: CachedChapterContent) throws {
+    @discardableResult
+    private func write(_ entry: CachedChapterContent) throws -> Int {
         guard !entry.bookURL.isEmpty, !entry.chapterURL.isEmpty, !entry.content.isEmpty else {
             throw ChapterContentCacheError.invalidEntry
         }
-        let encoder = JSONEncoder()
         let data = try encoder.encode(entry)
         guard data.count <= Self.maximumEntryBytes else {
             throw ChapterContentCacheError.entryTooLarge(Self.maximumEntryBytes)
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: fileURL(bookURL: entry.bookURL, chapterURL: entry.chapterURL), options: .atomic)
+        return data.count
     }
 
     public func remove(bookURL: String) throws {
@@ -156,12 +166,14 @@ public actor ChapterContentCache {
 
     public func pruneIfNeeded() throws {
         let maximumTotalBytes = maximumTotalBytes ?? ApplicationSettingsStore.shared.settings.chapterCacheMB * 1024 * 1024
-        var files = try cacheFiles().sorted { $0.modified < $1.modified }
+        let files = try cacheFiles().sorted { $0.modified < $1.modified }
         var total = files.reduce(0) { $0 + $1.size }
-        while total > maximumTotalBytes, let oldest = files.first {
+        var index = 0
+        while total > maximumTotalBytes, index < files.count {
+            let oldest = files[index]
             try FileManager.default.removeItem(at: oldest.url)
             total -= oldest.size
-            files.removeFirst()
+            index += 1
         }
     }
 

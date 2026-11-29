@@ -318,17 +318,21 @@ final class ReaderViewModel: ObservableObject {
             }
         }
         guard requestedGeneration == chapterLoadGeneration, !Task.isCancelled else { return }
-        loadedFromCache = fromCache
-        if prefetchNextChapter, !fromCache, let source { schedulePreload(after: requestedIndex, source: source) }
-        hasLoadedCurrentChapter = true
         var effectiveChapter = chapter
         if let resolvedTitle = report.title { effectiveChapter.title = resolvedTitle }
-        let processed = sanitizer.process(
+        let processed = await Self.processContent(
+            sanitizer: sanitizer,
             book: book,
             chapter: effectiveChapter,
             content: report.content,
             rules: usesReplaceRules ? rules : []
         )
+        // Processing suspends on a background task; a chapter switch may have
+        // happened meanwhile, so never commit stale content.
+        guard requestedGeneration == chapterLoadGeneration, !Task.isCancelled else { return }
+        loadedFromCache = fromCache
+        if prefetchNextChapter, !fromCache, let source { schedulePreload(after: requestedIndex, source: source) }
+        hasLoadedCurrentChapter = true
         title = processed.title
         content = processed.content
         paragraphs = Self.makeParagraphs(processed.content)
@@ -415,7 +419,8 @@ final class ReaderViewModel: ObservableObject {
         }
         var effectiveChapter = chapter
         if let resolvedTitle = report.title { effectiveChapter.title = resolvedTitle }
-        let processed = sanitizer.process(
+        let processed = await Self.processContent(
+            sanitizer: sanitizer,
             book: book,
             chapter: effectiveChapter,
             content: report.content,
@@ -598,6 +603,20 @@ final class ReaderViewModel: ObservableObject {
                 await contentCoordinator.prefetch(book: book, chapter: job.chapter, source: source, nextChapterURL: job.nextChapterURL)
             }
         }
+    }
+
+    /// Replace rules and paragraph resegmentation are CPU-heavy; run them off
+    /// the main actor so a large chapter does not stall scrolling.
+    private static func processContent(
+        sanitizer: ContentSanitizer,
+        book: Book,
+        chapter: BookChapter,
+        content: String,
+        rules: [ReplaceRule]
+    ) async -> ContentProcessingReport {
+        await Task.detached(priority: .userInitiated) {
+            sanitizer.process(book: book, chapter: chapter, content: content, rules: rules)
+        }.value
     }
 
     private static func makeParagraphs(_ content: String) -> [ReaderParagraph] {

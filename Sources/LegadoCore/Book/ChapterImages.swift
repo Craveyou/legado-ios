@@ -17,6 +17,18 @@ public struct ChapterContentBlock: Equatable, Sendable, Identifiable {
 public struct ChapterImageParser: Sendable {
     public init() {}
 
+    /// Attribute probes are fixed, so compile each pattern once instead of
+    /// rebuilding them for every image in a chapter.
+    private static let attributeExpressions: [(name: String, expression: NSRegularExpression?)] = [
+        "data-src", "data-original", "data-echo", "data-url", "src", "data-srcset", "srcset"
+    ].map { name in
+        (name, try? NSRegularExpression(
+            pattern: #"(?is)(?:\s)"# + name + #"\s*=\s*(["'])(.*?)\1(?=\s+[\w:-]+(?:\s*=|\s|/?>)|\s*/?>)"#
+        ))
+    }
+
+    private static let jsonURLSeparatorExpression = try? NSRegularExpression(pattern: #",\s*(?=\{)"#)
+
     public func blocks(in content: String, baseURL: URL?, allowBareURLs: Bool = false) -> [ChapterContentBlock] {
         var blocks: [ChapterContentBlock] = []
         var cursor = content.startIndex
@@ -47,10 +59,9 @@ public struct ChapterImageParser: Sendable {
     func imageSource(in rawMarkup: String) -> String? {
         let markup = rawMarkup.replacingOccurrences(of: "=\\\"", with: "=\"")
             .replacingOccurrences(of: "\\\">", with: "\">")
-        for name in ["data-src", "data-original", "data-echo", "data-url", "src", "data-srcset", "srcset"] {
-            let pattern = #"(?is)(?:\s)"# + name + #"\s*=\s*(["'])(.*?)\1(?=\s+[\w:-]+(?:\s*=|\s|/?>)|\s*/?>)"#
+        for (name, expression) in Self.attributeExpressions {
             var value: String?
-            if let expression = try? NSRegularExpression(pattern: pattern),
+            if let expression,
                let match = expression.firstMatch(in: markup, range: NSRange(markup.startIndex..., in: markup)),
                let range = Range(match.range(at: 2), in: markup) {
                 value = try? Parser.unescapeEntities(String(markup[range]), false)
@@ -93,7 +104,12 @@ public struct ChapterImageParser: Sendable {
                 let range = NSRange(start..<end, in: content)
                 // Only complete URL lines become images. Prose containing a
                 // web address remains prose, even in a mixed image chapter.
-                let urlPart = line.range(of: #",\s*(?=\{)"#, options: .regularExpression).map { String(line[..<$0.lowerBound]) } ?? line
+                let urlPart = Self.jsonURLSeparatorExpression.flatMap { expression -> String? in
+                    guard let match = expression.firstMatch(
+                        in: line, range: NSRange(line.startIndex..., in: line)
+                    ), let range = Range(match.range, in: line) else { return nil }
+                    return String(line[..<range.lowerBound])
+                } ?? line
                 let imageExtension = URL(string: urlPart)?.pathExtension.lowercased()
                 let looksLikeImage: Bool = imageExtension.map { ["png", "jpg", "jpeg", "webp", "gif", "avif", "bmp"].contains($0) } ?? false
                 if !urlPart.contains(where: { $0.isWhitespace || $0 == "<" || $0 == ">" }), (allowBareURLs || looksLikeImage),

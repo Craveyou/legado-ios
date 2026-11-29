@@ -12,6 +12,10 @@ struct ChapterResegmenter {
     private static let quote = "\"“”"
     private static let quoteRight = "\"”"
     private static let trimCharacters = CharacterSet(charactersIn: (0...32).compactMap(UnicodeScalar.init).map(String.init).joined())
+    private static let dialogueLineExpression = try? NSRegularExpression(pattern: #"^["”“][^"”“]+["”“]$"#)
+    private static let dictionaryExpression = try? NSRegularExpression(
+        pattern: #"(?<=["'”“])([^\n\p{P}]{1,16})(?=["'”“])"#
+    )
 
     func process(_ content: String, chapterName: String) -> String {
         guard !content.isEmpty else { return content }
@@ -52,7 +56,11 @@ struct ChapterResegmenter {
 
     private func reduceLength(_ content: String) -> String {
         var paragraphs = content.components(separatedBy: "\n")
-        let dialogue = paragraphs.map { $0.range(of: #"^["”“][^"”“]+["”“]$"#, options: .regularExpression) != nil }
+        let dialogue = paragraphs.map { paragraph in
+            Self.dialogueLineExpression?.firstMatch(
+                in: paragraph, range: NSRange(paragraph.startIndex..., in: paragraph)
+            ) != nil
+        }
         var state = 0
         for index in paragraphs.indices {
             if dialogue[index] {
@@ -290,7 +298,7 @@ struct ChapterResegmenter {
     }
 
     private func makeDictionary(_ value: String) -> Set<String> {
-        guard let pattern = try? NSRegularExpression(pattern: #"(?<=["'”“])([^\n\p{P}]{1,16})(?=["'”“])"#) else { return [] }
+        guard let pattern = Self.dictionaryExpression else { return [] }
         var seen: Set<String> = []
         var repeated: Set<String> = []
         let text = value as NSString
@@ -356,7 +364,7 @@ struct ChapterResegmenter {
             compatible.append(character)
             index += 1
         }
-        guard let regex = try? NSRegularExpression(pattern: compatible) else { return value }
+        guard let regex = ResegmenterRegexCache.shared.expression(compatible) else { return value }
         return regex.stringByReplacingMatches(in: value, range: NSRange(value.startIndex..., in: value), withTemplate: replacement)
     }
 
@@ -372,5 +380,29 @@ struct ChapterResegmenter {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             return Double(state >> 11) / 9007199254740992
         }
+    }
+}
+
+/// Resegmentation applies the same handful of patterns to every chapter, so
+/// recompiling them on each call is avoidable overhead.
+private final class ResegmenterRegexCache: @unchecked Sendable {
+    static let shared = ResegmenterRegexCache()
+
+    private let lock = NSLock()
+    private var storage: [String: NSRegularExpression] = [:]
+
+    func expression(_ pattern: String) -> NSRegularExpression? {
+        lock.lock()
+        if let cached = storage[pattern] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
+        lock.lock()
+        if storage.count >= 128 { storage.removeAll(keepingCapacity: true) }
+        storage[pattern] = compiled
+        lock.unlock()
+        return compiled
     }
 }

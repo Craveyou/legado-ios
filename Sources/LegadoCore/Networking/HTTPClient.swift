@@ -38,9 +38,13 @@ public struct HTTPResponse: Sendable {
         try? JSONValue.decode(data: Data(decodedText.utf8))
     }
 
+    private static let headerCharsetExpression = try? NSRegularExpression(
+        pattern: #"charset\s*=\s*[\"']?([^;\"'\s]+)"#, options: .caseInsensitive
+    )
+
     private var contentTypeCharset: String? {
         guard let value = headers.first(where: { $0.key.caseInsensitiveCompare("Content-Type") == .orderedSame })?.value,
-              let expression = try? NSRegularExpression(pattern: #"charset\s*=\s*[\"']?([^;\"'\s]+)"#, options: .caseInsensitive),
+              let expression = Self.headerCharsetExpression,
               let match = expression.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
               let range = Range(match.range(at: 1), in: value) else { return nil }
         return String(value[range])
@@ -48,10 +52,14 @@ public struct HTTPResponse: Sendable {
 }
 
 public enum HTTPTextDecoder {
+    private static let metaTagExpression = try? NSRegularExpression(pattern: #"<meta\b[^>]*>"#, options: .caseInsensitive)
+    private static let metaCharsetExpression = try? NSRegularExpression(
+        pattern: #"charset\s*=\s*["']?\s*([a-zA-Z0-9_-]+)"#, options: .caseInsensitive
+    )
+
     public static func htmlEncoding(_ data: Data) -> String.Encoding? {
         let head = String(decoding: data.prefix(16_384), as: UTF8.self)
-        guard let meta = try? NSRegularExpression(pattern: #"<meta\b[^>]*>"#, options: .caseInsensitive),
-              let charset = try? NSRegularExpression(pattern: #"charset\s*=\s*["']?\s*([a-zA-Z0-9_-]+)"#, options: .caseInsensitive) else { return nil }
+        guard let meta = metaTagExpression, let charset = metaCharsetExpression else { return nil }
         for tag in meta.matches(in: head, range: NSRange(head.startIndex..., in: head)) {
             guard let match = charset.firstMatch(in: head, range: tag.range),
                   let range = Range(match.range(at: 1), in: head),

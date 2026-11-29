@@ -98,6 +98,7 @@ public struct LocalBookService: Sendable {
     public var maximumFileSize: Int64
     public var tocRules: [TxtTocRule]
     private var usesFallbackTocRule = true
+    private static let leadingWhitespaceExpression = try? NSRegularExpression(pattern: #"^[\n\s]+"#)
 
     public init(maximumFileSize: Int64 = .max, tocRules: [TxtTocRule] = []) {
         self.maximumFileSize = maximumFileSize
@@ -335,8 +336,9 @@ public struct LocalBookService: Sendable {
     }
 
     private func leadingWhitespaceLength(_ text: String) -> Int {
-        guard let range = text.range(of: #"^[\n\s]+"#, options: .regularExpression) else { return 0 }
-        return text[range].utf16.count
+        guard let expression = Self.leadingWhitespaceExpression,
+              let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return 0 }
+        return match.range.length
     }
 
     public func loadContent(book: Book, chapter: BookChapter) throws -> ChapterContentReport {
@@ -372,7 +374,14 @@ public struct LocalBookService: Sendable {
             encoding = try decode(probe, allowTruncatedTail: fileSize > probe.count).encoding
         }
         guard let decodedContent = String(data: contentData, encoding: encoding) else { throw LocalBookError.unreadableEncoding }
-        let content = decodedContent.replacingOccurrences(of: #"^[\n\s]+"#, with: "　　", options: .regularExpression)
+        let content: String
+        if let expression = Self.leadingWhitespaceExpression {
+            content = expression.stringByReplacingMatches(
+                in: decodedContent, range: NSRange(decodedContent.startIndex..., in: decodedContent), withTemplate: "　　"
+            )
+        } else {
+            content = decodedContent.replacingOccurrences(of: #"^[\n\s]+"#, with: "　　", options: .regularExpression)
+        }
         return .init(title: chapter.title, content: content, pagesVisited: 1)
     }
 
@@ -532,6 +541,9 @@ public struct LocalBookService: Sendable {
             }
         }
         var previousAcceptedEnd = Int64(bomLength)
+        // Only a configured title script consumes previousLength; skip decoding
+        // the body between headings on the common plain-TOC path.
+        let usesTitleScript = !(selectedRule?.replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         for (matchIndex, match) in matches.enumerated() {
             try Task.checkCancellation()
             if chapters.allSatisfy(\.isVolume) { appendPreface(before: match.start) }
@@ -549,9 +561,9 @@ public struct LocalBookService: Sendable {
                 script: selectedRule?.replacement,
                 index: chapters.count,
                 previousTitle: previousTitle,
-                previousLength: previousTitle == nil ? -1 : (String(
+                previousLength: previousTitle == nil ? -1 : (usesTitleScript ? (String(
                     data: data.subdata(in: Int(previousAcceptedEnd)..<Int(match.start)), encoding: encoding
-                )?.utf16.count ?? 0),
+                )?.utf16.count ?? 0) : 0),
                 book: book,
                 volumeState: volumeState,
                 onVolume: { insertedVolumes.append($0) }
@@ -975,13 +987,26 @@ public struct LocalBookService: Sendable {
         var offsets = [Int64](repeating: Int64(initialOffset), count: content.utf16.count + 1)
         var utf16Index = 0
         var byteOffset = initialOffset
+        let isUTF8 = encoding == .utf8
+        let isUTF16 = isUTF16(encoding)
         for scalar in content.unicodeScalars {
             if utf16Index.isMultiple(of: 1_024) { try Task.checkCancellation() }
-            let scalarText = String(scalar)
-            let unitCount = scalarText.utf16.count
-            let byteCount = isUTF16(encoding)
-                ? unitCount * 2
-                : (scalarText.data(using: encoding, allowLossyConversion: true)?.count ?? 0)
+            let unitCount = scalar.value > 0xFFFF ? 2 : 1
+            let byteCount: Int
+            if isUTF16 {
+                byteCount = unitCount * 2
+            } else if isUTF8 {
+                // Mirrors the UTF-8 encoder without allocating a String per scalar.
+                switch scalar.value {
+                case ..<0x80: byteCount = 1
+                case ..<0x800: byteCount = 2
+                case ..<0x10000: byteCount = 3
+                default: byteCount = 4
+                }
+            } else {
+                let scalarText = String(scalar)
+                byteCount = scalarText.data(using: encoding, allowLossyConversion: true)?.count ?? 0
+            }
             if unitCount > 1 {
                 for step in 1..<unitCount { offsets[utf16Index + step] = Int64(byteOffset) }
             }

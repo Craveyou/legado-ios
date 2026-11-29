@@ -2,6 +2,13 @@ import Foundation
 import SwiftSoup
 
 public struct MetadataTextSanitizer: Sendable {
+    private static let blockTagExpression = try? NSRegularExpression(
+        pattern: #"(?i)<\s*br\s*/?\s*>|<\s*/?\s*(?:p|div|li|ul|ol|section|article|blockquote|h[1-6])\b[^>]*>"#
+    )
+    private static let anyTagExpression = try? NSRegularExpression(
+        pattern: #"<[^>]+>"#, options: .caseInsensitive
+    )
+
     public init() {}
 
     public func clean(_ value: String?) -> String? {
@@ -15,11 +22,13 @@ public struct MetadataTextSanitizer: Sendable {
             try document.select("script,style,noscript").remove()
             value = try document.body()?.text(trimAndNormaliseWhitespace: false) ?? document.text()
         } catch {
-            value = value.replacingOccurrences(
-                of: #"<[^>]+>"#,
-                with: "",
-                options: [.regularExpression, .caseInsensitive]
-            )
+            if let expression = Self.anyTagExpression {
+                value = expression.stringByReplacingMatches(
+                    in: value, range: NSRange(value.startIndex..., in: value), withTemplate: ""
+                )
+            } else {
+                value = value.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: [.regularExpression, .caseInsensitive])
+            }
             value = (try? Parser.unescapeEntities(value, false)) ?? value
         }
 
@@ -37,7 +46,12 @@ public struct MetadataTextSanitizer: Sendable {
     }
 
     private func replacingBlockTagsWithNewlines(_ value: String) -> String {
-        value.replacingOccurrences(
+        if let expression = Self.blockTagExpression {
+            return expression.stringByReplacingMatches(
+                in: value, range: NSRange(value.startIndex..., in: value), withTemplate: "\n"
+            )
+        }
+        return value.replacingOccurrences(
             of: #"(?i)<\s*br\s*/?\s*>|<\s*/?\s*(?:p|div|li|ul|ol|section|article|blockquote|h[1-6])\b[^>]*>"#,
             with: "\n",
             options: .regularExpression
@@ -109,14 +123,16 @@ struct ChapterHTMLFormatter {
         var protected = html
         var images: [String: String] = [:]
         let token = UUID().uuidString
+        let imageParser = ChapterImageParser()
+        let sanitizer = MetadataTextSanitizer()
         for (index, range) in ChapterImageMarkup.ranges(in: html).enumerated().reversed() {
-            let src = ChapterImageParser().imageSource(in: String(html[range])) ?? ""
+            let src = imageParser.imageSource(in: String(html[range])) ?? ""
             let marker = "LEGADO_IMAGE_\(token)_\(index)"
             let url = LegadoURLBuilder.resolve(src, against: baseURL)
             images[marker] = src.isEmpty ? "" : ChapterImageParser.markup(for: url)
             protected.replaceSubrange(range, with: "\n\(marker)\n")
         }
-        var result = MetadataTextSanitizer().clean(protected) ?? ""
+        var result = sanitizer.clean(protected) ?? ""
         for (marker, image) in images { result = result.replacingOccurrences(of: marker, with: image) }
         return result
     }
