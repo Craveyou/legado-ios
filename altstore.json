@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.6",
-          "buildVersion": "93",
+          "version": "0.2.7",
+          "buildVersion": "94",
           "date": "2026-11-29",
-          "localizedDescription": "build 93（0.2.6）：移除网络书源、在线搜索、换源、自动更新目录及 RSS 相关功能与代码；保留本地 TXT/EPUB、净化替换规则、TXT 目录规则、本地收藏、NAS、浏览器与油猴脚本。已有网络书籍记录保留但不再可阅读，本地阅读不受影响。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b93/Legado-panda-reader-b93-remove-network-sources-unsigned.ipa",
+          "localizedDescription": "build 94（0.2.7）：合集 / NAS 的目录结构按示意图优化——短剧支持「剧名单视频文件」直接成剧；漫画图片文件夹里按话命名的多张图每张单独成话（纯数字序号图片仍为同一话）；更新三类目录说明与结构示例。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b94/Legado-panda-reader-b94-catalog-structures-unsigned.ipa",
           "size": 26798004,
           "minOSVersion": "15.0"
         },

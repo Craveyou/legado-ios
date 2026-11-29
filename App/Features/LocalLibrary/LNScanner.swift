@@ -93,7 +93,20 @@ enum LNScanner {
             return LNBook(path: folder.path, title: folder.name,
                           category: category, chapters: chapters)
         }
-        return scanned.compactMap { $0 }
+        var result = scanned.compactMap { $0 }
+
+        // 短剧：分类根目录下的「剧名单视频文件」也是一部剧（单章直接指向该视频）。
+        // 目录形式的剧（《剧名》/视频 + 剧照）仍走上面的常规扫描。
+        if category == .shortDrama {
+            for video in nodes.filter({ isVideo($0) }) {
+                let title = (video.name as NSString).deletingPathExtension
+                let chapter = LNChapter(path: video.path, name: title,
+                                        kind: .video, groupName: nil)
+                result.append(LNBook(path: video.path, title: title,
+                                     category: category, chapters: [chapter]))
+            }
+        }
+        return LNNaturalSort.sorted(result) { $0.title }
     }
 
     // MARK: 整理：书 → 子目录 = 章；平铺文件 = 单章
@@ -144,9 +157,21 @@ enum LNScanner {
         let files = nodes.filter { !$0.isDirectory }
         let images = files.filter { isImage($0) }
         if !images.isEmpty {
-            result.append(LNChapter(path: folder.path,
-                                    name: imageLabel ?? folder.name,
-                                    kind: .images, groupName: nil))
+            // 漫画的图片文件夹里若每幅图按「话」命名（如 第1话.jpg / 第2话.jpg），
+            // 每张图单独成话；纯数字序号（001.jpg）仍是同一话的多张图，整目录一话。
+            // 短剧的剧照包（imageLabel != nil）始终整包一章，不做拆分。
+            if imageLabel == nil, images.count > 1,
+               images.allSatisfy({ sequence($0.name) == nil }) {
+                for image in LNNaturalSort.sorted(images) { $0.name {
+                    result.append(LNChapter(path: image.path,
+                                            name: (image.name as NSString).deletingPathExtension,
+                                            kind: .images, groupName: nil))
+                }
+            } else {
+                result.append(LNChapter(path: folder.path,
+                                        name: imageLabel ?? folder.name,
+                                        kind: .images, groupName: nil))
+            }
         }
         if pdfEnabled {
             for pdf in files.filter({ isPDF($0) }) {

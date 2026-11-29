@@ -43,7 +43,23 @@ enum LNContentLoader {
             return try await textChapter(chapter, textPath: path, source: source)
         }
 
-        // 目录章 / 图片话：列目录
+        // 图片话：path 指向图片文件本身时（按话命名的单张图），直接作为一张图返回；
+        // 否则是图片目录，列目录装配多张图。
+        if chapter.kind == .images, let last = path.split(separator: "/").last,
+           LNScanner.isImage(String(last)) {
+            let name = String(last)
+            let item = LNMediaItem(
+                path: path,
+                fileName: name,
+                kind: LNScanner.animatedExts.contains(LNScanner.ext(name)) ? .animatedImage : .image,
+                sequence: LNScanner.sequence(name),
+                isAnimated: LNScanner.animatedExts.contains(LNScanner.ext(name))
+            )
+            return LNChapterContent(chapter: chapter, paragraphs: [], textPath: nil,
+                                    images: [item], avMedia: [], pdfPath: nil, ignoredCount: 0)
+        }
+
+        // 目录章 / 图片话目录：列目录
         let nodes = try await source.list(at: path)
         if chapter.kind == .images {
             var images: [LNMediaItem] = []

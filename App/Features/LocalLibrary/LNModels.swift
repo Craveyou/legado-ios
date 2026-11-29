@@ -38,18 +38,18 @@ enum LNCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     var hint: String {
         switch self {
-        case .comic: return "每部一个文件夹，按「部 → 话」分层，图片或 PDF"
-        case .organized: return "作者文件夹 → 章节文件夹 → 正文 + 插图 + 音视频"
-        case .shortDrama: return "剧名文件夹：剧照包 + 视频包"
-        case .movie: return "目录下直接放视频文件，点击即播放"
+        case .comic: return "漫画名文件夹：章节文件夹（漫画图片）／章节 PDF／图片文件夹 + PDF 文件夹"
+        case .organized: return "作者名文件夹 → 章节名文件夹 → 文本、图片、音视频文件"
+        case .shortDrama: return "剧名文件夹（视频 + 剧照文件夹），或剧名单视频文件"
+        case .movie: return "电影名视频文件，点击即播放"
         }
     }
 
     var structureExample: String {
         switch self {
-        case .comic: return "漫画/漫画名/第1部/第1话/001.jpg\n漫画/漫画名/第5话.pdf"
-        case .organized: return "整理/作者名/第01章/正文.txt + 1.jpg + [图1] 标记"
-        case .shortDrama: return "短剧/剧名/剧照/001.jpg\n短剧/剧名/视频/第01集.mp4"
+        case .comic: return "漫画/漫画名/第1话/001.jpg\n漫画/漫画名/第2话.pdf\n漫画/漫画名/图片/第3话.jpg + PDF/第4话.pdf"
+        case .organized: return "整理/作者名/第01章/正文.txt + 插图.jpg + 音视频"
+        case .shortDrama: return "短剧/剧名/第01集.mp4 + 剧照/001.jpg\n短剧/剧名单文件.mp4"
         case .movie: return "电影/片名.mp4\n电影/片名.mkv"
         }
     }
