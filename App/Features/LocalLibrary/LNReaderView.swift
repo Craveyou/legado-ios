@@ -73,9 +73,10 @@ struct LNReaderView: View {
         .navigationBarTitleDisplayMode(.inline)
         .lnHidesTabBar()
         .toolbar {
-            // b100：漫画是图片 / PDF，没有正文排版，不显示字号设置
-            if book.category != .comic {
-                ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                // b100：漫画是图片 / PDF，没有正文排版，不显示字号设置
+                // iOS 15 下 ToolbarContent 不能是 Optional，所以条件放在 item 内部
+                if book.category != .comic {
                     Button {
                         showsTypoSettings = true
                     } label: {
