@@ -25,7 +25,7 @@
           "date": "2026-11-29",
           "localizedDescription": "build 97（0.2.10）：修复漫画/整理继续阅读的章内滚动位置恢复（改用锚点定位）；短剧单视频文件点书名直接播放；电影继续阅读卡片显示海报。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b97/Legado-panda-reader-b97-scroll-poster-unsigned.ipa",
-          "size": 25461516,
+          "size": 25468622,
           "minOSVersion": "15.0"
         },
         {
