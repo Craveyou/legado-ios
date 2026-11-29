@@ -637,22 +637,17 @@ private struct LNContinueReadingArtwork: View {
     @State private var image: UIImage?
 
     var body: some View {
-        // b104：回到 b97 的画面尺寸（scaledToFill 撑满 72×104，不做裁剪），
-        // 用 trailing 对齐把图片整体左移：右边缘贴齐标签右边缘，
-        // 比标签宽出的部分落在左侧（不再向右溢出到卡片外）。
-        ZStack(alignment: .trailing) {
+        // b105：整体回退到 b101 的实现（用户指定），代码与 b101 tag 逐字一致
+        ZStack {
             ReadingTheme.canvas
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
+                Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
                     .font(.system(size: 34, weight: .light))
                     .foregroundStyle(ReadingTheme.accent.opacity(0.55))
             }
         }
-        .frame(width: 72, height: 104)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)

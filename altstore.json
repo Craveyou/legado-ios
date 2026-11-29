@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.18",
+          "buildVersion": "105",
+          "date": "2026-11-30",
+          "localizedDescription": "build 105（0.2.18）：继续阅读电影海报整体回退到 b101 的实现（与 b97 观感一致）。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b105/Legado-panda-reader-b105-poster-revert-b101-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.17",
           "buildVersion": "104",
           "date": "2026-11-30",
