@@ -73,13 +73,16 @@ struct LNReaderView: View {
         .navigationBarTitleDisplayMode(.inline)
         .lnHidesTabBar()
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    showsTypoSettings = true
-                } label: {
-                    Image(systemName: "textformat.size")
+            // b100：漫画是图片 / PDF，没有正文排版，不显示字号设置
+            if book.category != .comic {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showsTypoSettings = true
+                    } label: {
+                        Image(systemName: "textformat.size")
+                    }
+                    .accessibilityLabel("阅读排版：字号与行距")
                 }
-                .accessibilityLabel("阅读排版：字号与行距")
             }
         }
         // 章变化（含原地换章）时重新加载；flow 清空交给 load() 开头处理

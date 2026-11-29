@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.13",
+          "buildVersion": "100",
+          "date": "2026-11-29",
+          "localizedDescription": "build 100（0.2.13）：继续阅读电影海报恢复撑满标签的尺寸；漫画阅读页移除字号 / 行距设置按钮（图片与 PDF 不需要排版设置）。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b100/Legado-panda-reader-b100-poster-fill-unsigned.ipa",
+          "size": 25469209,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.12",
           "buildVersion": "99",
           "date": "2026-11-29",
