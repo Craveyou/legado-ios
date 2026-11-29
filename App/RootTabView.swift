@@ -637,17 +637,15 @@ private struct LNContinueReadingArtwork: View {
     @State private var image: UIImage?
 
     var body: some View {
-        // b103：不裁剪海报。图片等比缩放到刚好装进 72×104（竖版撑满高度约 69×104，
-        // 与原先 72×108 视觉几乎一致；横版按横图显示），整幅画完整落在标签内。
-        // 说明：scaledToFill 让图片比标签大，居中后会向两侧溢出——
-        // 平移只能把溢出从一侧换到另一侧，不能消除，所以这里改用 fit。
-        ZStack {
+        // b104：回到 b97 的画面尺寸（scaledToFill 撑满 72×104，不做裁剪），
+        // 用 trailing 对齐把图片整体左移：右边缘贴齐标签右边缘，
+        // 比标签宽出的部分落在左侧（不再向右溢出到卡片外）。
+        ZStack(alignment: .trailing) {
             ReadingTheme.canvas
             if let image {
                 Image(uiImage: image)
                     .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scaledToFill()
             } else {
                 Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
                     .font(.system(size: 34, weight: .light))

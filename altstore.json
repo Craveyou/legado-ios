@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.17",
+          "buildVersion": "104",
+          "date": "2026-11-30",
+          "localizedDescription": "build 104（0.2.17）：继续阅读电影海报恢复 b97 的画面尺寸，图片整体左移贴齐标签右边缘，不做裁剪。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b104/Legado-panda-reader-b104-poster-shift-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.16",
           "buildVersion": "103",
           "date": "2026-11-29",
