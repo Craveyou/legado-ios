@@ -25,7 +25,7 @@
           "date": "2026-11-30",
           "localizedDescription": "build 112（0.2.25）：最近在读支持多条（最多 6 本，横向滑动切换）；漫画/整理/短剧/电影分类页新增名称搜索与排序；继续阅读卡片恢复分类图标、不再贴电影海报。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b112/Legado-panda-reader-b112-recents-search-unsigned.ipa",
-          "size": 0,
+          "size": 25492338,
           "minOSVersion": "15.0"
         },
         {
