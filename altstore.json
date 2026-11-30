@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.20",
+          "buildVersion": "107",
+          "date": "2026-11-30",
+          "localizedDescription": "build 107（0.2.20）：继续阅读卡片横向配比调整为 20+202+2+98+20，海报框加宽到 98×104。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b107/Legado-panda-reader-b107-poster-98-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.19",
           "buildVersion": "106",
           "date": "2026-11-30",
