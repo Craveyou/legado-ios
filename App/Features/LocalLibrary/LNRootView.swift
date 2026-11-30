@@ -151,6 +151,8 @@ struct LNMovieListView: View {
     @State private var movieToDelete: LNMediaItem?
     @State private var showDeleteConfirm = false
     @State private var deleteError: String?
+    /// b112：片名搜索
+    @State private var query = ""
 
     /// 3 列竖版海报（截图样式）
     private let posterColumns = [
@@ -176,6 +178,10 @@ struct LNMovieListView: View {
                 ReadingUnavailableView("还没有电影",
                                        systemImage: "film",
                                        description: Text(LNCategory.movie.hint))
+            } else if visibleMovies.isEmpty {
+                ReadingUnavailableView("没有匹配的影片",
+                                       systemImage: "magnifyingglass",
+                                       description: Text("换个关键词试试，或清空搜索框。"))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -195,6 +201,9 @@ struct LNMovieListView: View {
         .navigationTitle(LNCategory.movie.label)
         .navigationBarTitleDisplayMode(.inline)
         .lnShowsTabBar()
+        .searchable(text: $query,
+                    placement: .navigationBarDrawer(displayMode: .automatic),
+                    prompt: "搜索片名")
         .task { await load() }
         .refreshable { await load(force: true) }
         .alert("删除确认", isPresented: $showDeleteConfirm, presenting: movieToDelete) { movie in
@@ -216,11 +225,18 @@ struct LNMovieListView: View {
 
     /// 无封面 / 未知比例的视频都归竖版组（默认海报墙样式）
     private var portraitMovies: [LNMediaItem] {
-        movies.filter { (coverRatios[$0.path] ?? 0.75) < 1 }
+        visibleMovies.filter { (coverRatios[$0.path] ?? 0.75) < 1 }
     }
 
     private var landscapeMovies: [LNMediaItem] {
-        movies.filter { (coverRatios[$0.path] ?? 0.75) >= 1 }
+        visibleMovies.filter { (coverRatios[$0.path] ?? 0.75) >= 1 }
+    }
+
+    /// b112：片名搜索（只影响显示，不改变缓存与分组来源）
+    private var visibleMovies: [LNMediaItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return movies }
+        return movies.filter { $0.fileName.localizedCaseInsensitiveContains(trimmed) }
     }
 
     private func posterGrid(_ items: [LNMediaItem], columns: [GridItem]) -> some View {
@@ -558,6 +574,19 @@ struct LNBookListView: View {
     @State private var confirmDelete = false
     /// b110：删除失败不再静默（原来 try? 吞掉错误，点了删除没反应也不提示）
     @State private var deleteError: String?
+    /// b112：书名搜索 + 排序（排序方式记住）
+    @State private var query = ""
+    @AppStorage("ln.books.sort") private var sortRaw = LNBookSort.nameAsc.rawValue
+
+    private var sort: LNBookSort { LNBookSort(rawValue: sortRaw) ?? .nameAsc }
+
+    /// 过滤 + 排序后的列表（搜索只影响显示，不影响缓存与删除集合）
+    private var visibleBooks: [LNBook] {
+        let matched = query.trimmingCharacters(in: .whitespaces).isEmpty
+            ? books
+            : books.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        return sort.sorted(matched)
+    }
 
     var body: some View {
         Group {
@@ -565,9 +594,13 @@ struct LNBookListView: View {
                 ReadingUnavailableView("还没有\(category.label)",
                                        systemImage: category.symbol,
                                        description: Text(category.hint))
+            } else if visibleBooks.isEmpty {
+                ReadingUnavailableView("没有匹配的书",
+                                       systemImage: "magnifyingglass",
+                                       description: Text("换个关键词试试，或清空搜索框。"))
             } else {
                 // 同章节列表：不用 List(selection:)，否则整行点击只会选中不进入（b60 修复）
-                List(books, id: \.path) { book in
+                List(visibleBooks, id: \.path) { book in
                     if editMode == .active {
                         Button {
                             toggleSelection(book)
@@ -640,7 +673,25 @@ struct LNBookListView: View {
                     }
                 }
             }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                // b112：排序方式
+                Menu {
+                    Picker("排序", selection: $sortRaw) {
+                        ForEach(LNBookSort.allCases) { option in
+                            Label(option.label, systemImage: option.symbol).tag(option.rawValue)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .accessibilityLabel("排序方式")
+                }
+                .disabled(editMode == .active)
+            }
         }
+        // b112：书名搜索（只在有书时出现，空库不占位）
+        .searchable(text: $query,
+                    placement: .navigationBarDrawer(displayMode: .automatic),
+                    prompt: "搜索\(category.label)名称")
         .refreshable { await load(force: true) }
         .task { await load() }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },

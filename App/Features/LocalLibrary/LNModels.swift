@@ -239,9 +239,38 @@ enum LNReadingTracker {
         return try? JSONDecoder().decode(LNReadingRecord.self, from: data)
     }
 
+    /// 列表键：与单条记录并存，老版本数据仍可读（b112）
+    private static func listKey(_ scope: LNReadingScope) -> String {
+        "ln.reading.recent.list.\(scope.rawValue)"
+    }
+
+    /// 「最近在读」最多保留几条
+    static let recentLimit = 6
+
+    /// 最近在读列表：按时间倒序、同一本书只留最新一条。
+    /// 升级后第一次读时会用旧的单条记录兜底，不会出现空白。
+    static func recents(_ scope: LNReadingScope) -> [LNReadingRecord] {
+        if let data = UserDefaults.standard.data(forKey: listKey(scope)),
+           let list = try? JSONDecoder().decode([LNReadingRecord].self, from: data),
+           !list.isEmpty {
+            return list.sorted { $0.timestamp > $1.timestamp }
+        }
+        if let single = recent(scope) { return [single] }
+        return []
+    }
+
     private static func save(_ record: LNReadingRecord, scope: LNReadingScope) {
-        if let data = try? JSONEncoder().encode(record) {
+        let encoder = JSONEncoder()
+        if let data = try? encoder.encode(record) {
             UserDefaults.standard.set(data, forKey: storageKey(scope))
+        }
+        // b112：同步维护「最近在读」列表——按书去重、最新在前、最多 recentLimit 条
+        var list = recents(scope)
+        list.removeAll { $0.bookPath == record.bookPath }
+        list.insert(record, at: 0)
+        if list.count > recentLimit { list = Array(list.prefix(recentLimit)) }
+        if let data = try? encoder.encode(list) {
+            UserDefaults.standard.set(data, forKey: listKey(scope))
         }
     }
 
@@ -402,5 +431,47 @@ final class LNScanCache {
 
     static func countsKey(_ source: any LNLibrarySource) -> String {
         "counts|\(source.rootID)"
+    }
+}
+
+// MARK: - 书列表排序（b112）
+
+/// 分类页书列表的排序方式。名称按 Finder 式自然排序（第2章 在 第10章 前）。
+enum LNBookSort: String, CaseIterable, Identifiable {
+    case nameAsc
+    case nameDesc
+    case chaptersDesc
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .nameAsc: return "名称 A→Z"
+        case .nameDesc: return "名称 Z→A"
+        case .chaptersDesc: return "章节数多→少"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .nameAsc: return "textformat.abc"
+        case .nameDesc: return "textformat.abc.dottedunderline"
+        case .chaptersDesc: return "list.number"
+        }
+    }
+
+    func sorted(_ books: [LNBook]) -> [LNBook] {
+        switch self {
+        case .nameAsc:
+            return books.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .nameDesc:
+            return books.sorted { $0.title.localizedStandardCompare($1.title) == .orderedDescending }
+        case .chaptersDesc:
+            return books.sorted {
+                $0.chapters.count == $1.chapters.count
+                    ? $0.title.localizedStandardCompare($1.title) == .orderedAscending
+                    : $0.chapters.count > $1.chapters.count
+            }
+        }
     }
 }

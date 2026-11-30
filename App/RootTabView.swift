@@ -472,7 +472,7 @@ private struct ContinueReadingSection: View {
 /// 合集 Tab：本地漫画 / 整理 / 短剧的分类入口（原「本地」Tab 更名，b87）。
 /// 「继续阅读」用 LN 本地作用域记录（b88）——与书架互不影响。
 private struct LNCollectionTabView: View {
-    @State private var recentRecord: LNReadingRecord?
+    @State private var recentRecords: [LNReadingRecord] = []
     let source: any LNLibrarySource
 
     var body: some View {
@@ -481,8 +481,8 @@ private struct LNCollectionTabView: View {
                 ReadingPageHeader(title: "合集", subtitle: "本地漫画 / 整理 / 短剧，集中入口") {
                     EmptyView()
                 }
-                if let record = recentRecord {
-                    LNContinueReadingSection(record: record, source: source)
+                if !recentRecords.isEmpty {
+                    LNContinueReadingSection(records: recentRecords, source: source)
                 }
                 LNCategoryGrid(source: source, categories: LNCategory.localCases, showsCounts: true)
             }
@@ -491,7 +491,7 @@ private struct LNCollectionTabView: View {
         .background(ReadingTheme.canvas.ignoresSafeArea())
         .navigationBarHidden(true)
         .accessibilityIdentifier("ln.collection.scroll")
-        .onAppear { recentRecord = LNReadingTracker.recent(.local) }
+        .onAppear { recentRecords = LNReadingTracker.recents(.local) }
     }
 }
 
@@ -500,7 +500,7 @@ private struct LNCollectionTabView: View {
 /// 没有连接时空态引导过去（b87）。
 private struct NASCollectionTabView: View {
     @StateObject private var store = FeiniuConnectionStore()
-    @State private var recentRecord: LNReadingRecord?
+    @State private var recentRecords: [LNReadingRecord] = []
 
     var body: some View {
         ScrollView {
@@ -510,8 +510,8 @@ private struct NASCollectionTabView: View {
                 }
                 if let connection = store.connections.first {
                     // 多条连接时用第一条；连接管理（含增删改）在「我的 → NAS 连接」
-                    if let record = recentRecord {
-                        LNContinueReadingSection(record: record,
+                    if !recentRecords.isEmpty {
+                        LNContinueReadingSection(records: recentRecords,
                                                  source: LNNASSource(connection: connection, rootPath: "/"))
                     }
                     LNCategoryGrid(source: LNNASSource(connection: connection, rootPath: "/"),
@@ -525,7 +525,7 @@ private struct NASCollectionTabView: View {
         .background(ReadingTheme.canvas.ignoresSafeArea())
         .navigationBarHidden(true)
         .accessibilityIdentifier("nas.collection.scroll")
-        .onAppear { recentRecord = LNReadingTracker.recent(.nas) }
+        .onAppear { recentRecords = LNReadingTracker.recents(.nas) }
     }
 
     private var noConnectionHint: some View {
@@ -607,61 +607,59 @@ private struct ContinueReadingCard: View {
 
 // MARK: - LN「继续阅读」（b88）：合集 Tab（local 作用域）/ NAS Tab（nas 作用域）各自独立
 
-/// LN 版「继续阅读」栏：显示该 Tab 作用域内最近一次打开的 LN 书 / 电影，
-/// 点卡片直接恢复到上次章节或影片。
+/// LN 版「继续阅读」栏：显示该 Tab 作用域内最近读过的几本书 / 电影（b112 起支持多条），
+/// 卡片铺满一屏，横向滑动切换，点卡片直接恢复到上次章节或影片。
 private struct LNContinueReadingSection: View {
-    let record: LNReadingRecord
+    let records: [LNReadingRecord]
     let source: any LNLibrarySource
+
+    /// 一张卡片占满可视宽度（两侧留 24）
+    private var cardWidth: CGFloat {
+        max(260, UIScreen.main.bounds.width - 48)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("继续阅读")
+            Text("最近在读")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
-            NavigationLink {
-                LNRecordDestination(record: record, source: source)
-            } label: {
-                LNContinueReadingCard(record: record)
+                .padding(.horizontal, 24)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(records, id: \.bookPath) { record in
+                        NavigationLink {
+                            LNRecordDestination(record: record, source: source)
+                        } label: {
+                            LNContinueReadingCard(record: record)
+                                .frame(width: cardWidth)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("继续阅读，\(record.bookTitle)，\(record.chapterName ?? record.categoryLabel)")
+                    }
+                }
+                .padding(.horizontal, 24)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("继续阅读，\(record.bookTitle)，\(record.chapterName ?? record.categoryLabel)")
         }
-        .padding(.horizontal, 24)
         .padding(.bottom, 30)
     }
 }
 
-/// 继续阅读卡片封面：电影贴本地缓存的海报，其余显示分类图标
+/// 继续阅读卡片封面：固定 72×104 的分类图标块（b112：不再贴电影海报）
 private struct LNContinueReadingArtwork: View {
     let record: LNReadingRecord
-    @State private var image: UIImage?
 
     var body: some View {
-        // b106：保持 b101 的撑满显示方式（不裁剪），海报框加宽到 82×104
         ZStack {
             ReadingTheme.canvas
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
-                    .font(.system(size: 34, weight: .light))
-                    .foregroundStyle(ReadingTheme.accent.opacity(0.55))
-            }
+            Image(systemName: LNCategory(rawValue: record.category)?.symbol ?? "book")
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(ReadingTheme.accent.opacity(0.55))
         }
+        .frame(width: 72, height: 104)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(ReadingTheme.separator.opacity(0.4), lineWidth: 0.5)
-        }
-        .task(id: record.coverPath) {
-            guard let path = record.coverPath, !path.isEmpty else { return }
-            let url = URL(fileURLWithPath: path)
-            guard FileManager.default.fileExists(atPath: path) else { return }
-            if let hit = LNImageLoader.shared.cached(url, maxPixel: 300) {
-                image = hit.image
-            } else if let loaded = await LNImageLoader.shared.load(url, maxPixel: 300) {
-                image = loaded.image
-            }
         }
     }
 }
@@ -682,8 +680,8 @@ private struct LNContinueReadingCard: View {
     private var actionLabel: String { record.isVideo ? "继续观看" : "继续阅读" }
 
     var body: some View {
-        // b109：横向比例 20(内边距) + 187(文字) + 2(间距) + 113(海报) + 20(内边距) = 342
-        HStack(alignment: .center, spacing: 2) {
+        // b112：配比恢复 20(内边距) + 212(文字) + 18(间距) + 72(图标) + 20(内边距) = 342
+        HStack(alignment: .center, spacing: 18) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(record.categoryLabel)
                     .font(.caption.weight(.semibold))
@@ -715,7 +713,7 @@ private struct LNContinueReadingCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             LNContinueReadingArtwork(record: record)
-                .frame(width: 113, height: 104)
+                .frame(width: 72, height: 104)
                 .accessibilityHidden(true)
         }
         .padding(20)
