@@ -637,7 +637,7 @@ private struct LNContinueReadingArtwork: View {
     @State private var image: UIImage?
 
     var body: some View {
-        // b105：整体回退到 b101 的实现（用户指定），代码与 b101 tag 逐字一致
+        // b106：保持 b101 的撑满显示方式（不裁剪），海报框加宽到 82×104
         ZStack {
             ReadingTheme.canvas
             if let image {
@@ -714,7 +714,7 @@ private struct LNContinueReadingCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             LNContinueReadingArtwork(record: record)
-                .frame(width: 72, height: 104)
+                .frame(width: 82, height: 104)
                 .accessibilityHidden(true)
         }
         .padding(20)
