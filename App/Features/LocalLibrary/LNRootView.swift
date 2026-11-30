@@ -57,7 +57,7 @@ struct LNCategoryGrid: View {
         }
         .padding(.horizontal, 24)
         .task { if showsCounts { await loadCounts() } }
-        .refreshable { if showsCounts { await loadCounts() } }
+        .refreshable { if showsCounts { await loadCounts(force: true) } }
     }
 
     /// 电影是平铺视频列表（点开即播），其余三类是「书 → 章」结构
@@ -93,7 +93,13 @@ struct LNCategoryGrid: View {
         }
     }
 
-    private func loadCounts() async {
+    private func loadCounts(force: Bool = false) async {
+        let key = LNScanCache.countsKey(source)
+        // b111：缓存命中就先显示数量，60 秒内不再逐类重扫
+        if !force, let cached = LNScanCache.shared.counts(key) {
+            if counts.isEmpty { counts = cached }
+            if LNScanCache.shared.isCountsFresh(key) { return }
+        }
         var next: [LNCategory: Int] = [:]
         for cat in categories {
             let path = source.categoryRoot(cat)
@@ -110,6 +116,7 @@ struct LNCategoryGrid: View {
             next[cat] = books?.count ?? 0
         }
         counts = next
+        LNScanCache.shared.storeCounts(next, key: key)
     }}
 
 
@@ -189,7 +196,7 @@ struct LNMovieListView: View {
         .navigationBarTitleDisplayMode(.inline)
         .lnShowsTabBar()
         .task { await load() }
-        .refreshable { await load() }
+        .refreshable { await load(force: true) }
         .alert("删除确认", isPresented: $showDeleteConfirm, presenting: movieToDelete) { movie in
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { Task { await deleteMovie(movie) } }
@@ -255,6 +262,8 @@ struct LNMovieListView: View {
         } catch {
             deleteError = "删除「\(movie.fileName)」失败：\(error.localizedDescription)"
         }
+        // b111：删完把这份快照作废，下次进入重新扫（当前界面已就地移除）
+        LNScanCache.shared.invalidateMovies(LNScanCache.moviesKey(source))
     }
 
     @ViewBuilder
@@ -396,7 +405,13 @@ struct LNMovieListView: View {
         .redacted(reason: .placeholder)
     }
 
-    private func load() async {
+    private func load(force: Bool = false) async {
+        let key = LNScanCache.moviesKey(source)
+        // b111：整屏快照命中就秒开（含封面、比例、大小、时长），60 秒内不重扫
+        if !force, let snapshot = LNScanCache.shared.movieScan(key) {
+            if movies.isEmpty { apply(snapshot) }
+            if LNScanCache.shared.isMoviesFresh(key) { return }
+        }
         loading = true
         errorMessage = nil
         defer { loading = false }
@@ -472,11 +487,25 @@ struct LNMovieListView: View {
                     UserDefaults.standard.set(all, forKey: Self.durationStoreKey)
                 }
             }
+            // b111：这次扫描的结果整份存起来，下次进页面直接秒开
+            LNScanCache.shared.storeMovieScan(
+                LNMovieScan(movies: movies, covers: covers, ratios: coverRatios,
+                            sizes: sizes, durations: durations),
+                key: key)
         } catch {
             // 只显示 SMB 错误码用户看不出在哪改，把实际探测路径一起报出来
             let path = source.categoryRoot(.movie)
             errorMessage = "读取目录 \(path) 失败：\(error.localizedDescription)\n\n到 NAS 连接编辑页检查「电影」分类目录，或直接用浏览按钮选一个实际存在的文件夹。"
         }
+    }
+
+    /// 命中缓存：整屏状态一次性还原，不再有骨架屏和封面重载
+    private func apply(_ snapshot: LNMovieScan) {
+        movies = snapshot.movies
+        covers = snapshot.covers
+        coverRatios = snapshot.ratios
+        sizes = snapshot.sizes
+        durations = snapshot.durations
     }
 }
 
@@ -612,7 +641,7 @@ struct LNBookListView: View {
                 }
             }
         }
-        .refreshable { await load() }
+        .refreshable { await load(force: true) }
         .task { await load() }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },
                                              set: { if !$0 { errorMessage = nil } })) {
@@ -647,7 +676,9 @@ struct LNBookListView: View {
         if !failures.isEmpty {
             deleteError = failures.joined(separator: "\n")
         }
-        await load()
+        // b111：书目变了，缓存作废并强制重扫
+        LNScanCache.shared.invalidateBooks(LNScanCache.booksKey(source, category))
+        await load(force: true)
     }
 
     private func cancelSelection() {
@@ -689,20 +720,30 @@ struct LNBookListView: View {
             // b110：失败要看得见，否则文件被占用 / 权限不足时像是没反应
             deleteError = "\(book.title)：\(error.localizedDescription)"
         }
-        await load()
+        LNScanCache.shared.invalidateBooks(LNScanCache.booksKey(source, category))
+        await load(force: true)
     }
 
-    private func load() async {
+    private func load(force: Bool = false) async {
+        let key = LNScanCache.booksKey(source, category)
+        // b111：先用上次结果秒开；60 秒内不重复扫（下拉刷新 / 删除后强制）
+        if !force, let cached = LNScanCache.shared.books(key) {
+            if books.isEmpty { books = cached }
+            if LNScanCache.shared.isBooksFresh(key) { return }
+        }
         do {
             let nodes = try await source.list(at: source.categoryRoot(category))
-            books = try await LNScanner.books(in: nodes, category: category,
-                                               loadChildren: { node in
-                                                   try await source.list(at: node.path)
-                                               })
+            let scanned = try await LNScanner.books(in: nodes, category: category,
+                                                    loadChildren: { node in
+                                                        try await source.list(at: node.path)
+                                                    })
+            books = scanned
+            LNScanCache.shared.storeBooks(scanned, key: key)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
-            books = []
+            // 已有缓存时保留旧列表，只提示读取失败（否则 NAS 掉线会整页清空）
+            if books.isEmpty { books = [] }
         }
     }
 }

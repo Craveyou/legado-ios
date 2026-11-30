@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics   // b111：扫描缓存里的海报宽高比用 CGFloat
 
 // MARK: - 本地/NAS 共用的三类书库模型
 // 参照 LocalNovel 的 LibraryModels / BookSections，按 iOS 15 + Swift 6 重写。
@@ -311,5 +312,95 @@ enum LNReadingTracker {
         var all = UserDefaults.standard.dictionary(forKey: playbackStoreKey) as? [String: Double] ?? [:]
         all[key(source, path)] = nil
         UserDefaults.standard.set(all, forKey: playbackStoreKey)
+    }
+}
+
+// MARK: - 分类页扫描缓存（b111）
+
+/// 电影分类一次扫描的完整快照：海报墙加载时顺手拿到封面 / 宽高比 / 大小 / 时长，
+/// 命中缓存就能整屏秒开，不用再列目录、也不用重新找封面。
+struct LNMovieScan {
+    var movies: [LNMediaItem] = []
+    var covers: [String: URL] = [:]
+    var ratios: [String: CGFloat] = [:]
+    var sizes: [String: Int64] = [:]
+    var durations: [String: String] = [:]
+}
+
+/// 分类页扫描结果的内存缓存。
+///
+/// 背景：进入「漫画 / 整理 / 短剧 / 电影」时，`LNBookListView` / `LNMovieListView`
+/// 每次出现都会重走「列目录 + 逐本下钻（漫画再到部→话）」。本地书多时是几百次文件
+/// 系统调用，NAS 上每次 list 都是网络请求，进一次要等好几秒。
+///
+/// 策略：
+/// - 内存缓存 + 60 秒新鲜期：再次进入先用缓存立即显示，60 秒内不重复扫；
+/// - 下拉刷新 / 删除后 `force` 强制重扫；
+/// - 键包含 `source.rootID`，本地与不同 NAS 连接互不干扰。
+@MainActor
+final class LNScanCache {
+    static let shared = LNScanCache()
+    /// 自动重扫的最小间隔（下拉刷新不受此限制）
+    static let ttl: TimeInterval = 60
+
+    private struct Entry<T> {
+        var value: T
+        var time: Date
+    }
+
+    private var bookEntries: [String: Entry<[LNBook]>] = [:]
+    private var movieEntries: [String: Entry<LNMovieScan>] = [:]
+    private var countEntries: [String: Entry<[LNCategory: Int]>] = [:]
+
+    // MARK: 书列表
+
+    func books(_ key: String) -> [LNBook]? { bookEntries[key]?.value }
+    func isBooksFresh(_ key: String) -> Bool { isFresh(bookEntries[key]?.time) }
+    func storeBooks(_ value: [LNBook], key: String) {
+        bookEntries[key] = Entry(value: value, time: Date())
+    }
+    func invalidateBooks(_ key: String) { bookEntries[key] = nil }
+
+    // MARK: 电影
+
+    func movieScan(_ key: String) -> LNMovieScan? { movieEntries[key]?.value }
+    func isMoviesFresh(_ key: String) -> Bool { isFresh(movieEntries[key]?.time) }
+    func storeMovieScan(_ value: LNMovieScan, key: String) {
+        movieEntries[key] = Entry(value: value, time: Date())
+    }
+    func invalidateMovies(_ key: String) { movieEntries[key] = nil }
+
+    // MARK: 分类数量
+
+    func counts(_ key: String) -> [LNCategory: Int]? { countEntries[key]?.value }
+    func isCountsFresh(_ key: String) -> Bool { isFresh(countEntries[key]?.time) }
+    func storeCounts(_ value: [LNCategory: Int], key: String) {
+        countEntries[key] = Entry(value: value, time: Date())
+    }
+
+    /// NAS 连接配置变更等场景：全部作废
+    func invalidateAll() {
+        bookEntries.removeAll()
+        movieEntries.removeAll()
+        countEntries.removeAll()
+    }
+
+    private func isFresh(_ time: Date?) -> Bool {
+        guard let time else { return false }
+        return Date().timeIntervalSince(time) < Self.ttl
+    }
+
+    // MARK: 缓存键
+
+    static func booksKey(_ source: any LNLibrarySource, _ category: LNCategory) -> String {
+        "books|\(source.rootID)|\(category.rawValue)"
+    }
+
+    static func moviesKey(_ source: any LNLibrarySource) -> String {
+        "movies|\(source.rootID)"
+    }
+
+    static func countsKey(_ source: any LNLibrarySource) -> String {
+        "counts|\(source.rootID)"
     }
 }
