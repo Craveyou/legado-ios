@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.23",
+          "buildVersion": "110",
+          "date": "2026-11-30",
+          "localizedDescription": "build 110（0.2.23）：①章内「下一章」翻章后，继续阅读记录同步到当前章（原来会停回进入时那一章）；②滚动位置落盘改为 0.5 秒节流并合并写入，滚动更顺、更省电；③删除书/章节失败时弹窗提示原因，不再静默失败。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b110/Legado-panda-reader-b110-p0-fixes-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.22",
           "buildVersion": "109",
           "date": "2026-11-30",

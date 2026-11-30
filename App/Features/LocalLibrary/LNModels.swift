@@ -246,16 +246,21 @@ enum LNReadingTracker {
 
     // MARK: - 章内滚动位置
 
-    static func saveScroll(source: any LNLibrarySource, bookPath: String,
-                           chapterPath: String, fraction: Double) {
+    /// b110：比例与像素一次写入（原来两次调用 = 4 次 UserDefaults 写，
+    /// 滚动时每 2pt 触发一次，开销很大）。现在一次字典写 + 一次记录写。
+    static func saveReadingPosition(source: any LNLibrarySource, bookPath: String,
+                                    chapterPath: String, fraction: Double, offset: Double) {
         let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
+        let base = bookPath + "|" + chapterPath
         var all = UserDefaults.standard.dictionary(forKey: scrollStoreKey) as? [String: Double] ?? [:]
-        all[key(source, bookPath + "|" + chapterPath)] = min(max(fraction, 0), 1)
+        all[key(source, base)] = min(max(fraction, 0), 1)
+        all[key(source, base + "|offset")] = max(0, offset)
         UserDefaults.standard.set(all, forKey: scrollStoreKey)
 
         if var record = recent(scope), record.bookPath == bookPath,
            record.chapterPath == chapterPath {
             record.scrollFraction = fraction
+            record.scrollOffset = offset
             save(record, scope: scope)
         }
     }
@@ -274,19 +279,6 @@ enum LNReadingTracker {
     }
 
     // MARK: - 章内精确滚动像素（b98：比例映射在图片长的章节误差大）
-
-    static func saveScrollOffset(source: any LNLibrarySource, bookPath: String,
-                                 chapterPath: String, offset: Double) {
-        let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
-        var all = UserDefaults.standard.dictionary(forKey: scrollStoreKey) as? [String: Double] ?? [:]
-        all[key(source, bookPath + "|" + chapterPath + "|offset")] = max(0, offset)
-        UserDefaults.standard.set(all, forKey: scrollStoreKey)
-        if var record = recent(scope), record.bookPath == bookPath,
-           record.chapterPath == chapterPath {
-            record.scrollOffset = offset
-            save(record, scope: scope)
-        }
-    }
 
     static func scrollOffset(source: any LNLibrarySource, bookPath: String,
                              chapterPath: String) -> Double? {

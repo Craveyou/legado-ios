@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import QuartzCore   // b110：滚动节流用 CACurrentMediaTime
 
 /// 「当前正在读的章」唯一事实源。
 /// 章节列表点章 → 写 current 并 push；阅读页章末「下一章」→ 直接改 current，
@@ -41,16 +42,13 @@ struct LNReaderView: View {
 
     /// b98：章内精确滚动像素（进入时读一次；章内「下一章」换章从顶部）
     @State private var initialScrollOffset: Double? = nil
-    /// 桥接上报滚动：比例与像素都落盘（像素用于精确恢复）
+    /// 桥接上报滚动：比例与像素一次落盘（b110：合并写入，滚动时不再高频重写）
     /// b99：整理大类不记章内位置，继续阅读只跳到之前读的章首
     private func persistScroll(fraction: Double, offset: Double) {
         guard book.category != .organized else { return }
-        LNReadingTracker.saveScroll(source: source, bookPath: book.path,
-                                    chapterPath: displayChapter.path,
-                                    fraction: fraction)
-        LNReadingTracker.saveScrollOffset(source: source, bookPath: book.path,
-                                          chapterPath: displayChapter.path,
-                                          offset: offset)
+        LNReadingTracker.saveReadingPosition(source: source, bookPath: book.path,
+                                             chapterPath: displayChapter.path,
+                                             fraction: fraction, offset: offset)
     }
 
     // 排版偏好（持久化，正文与图文章共用）
@@ -214,6 +212,9 @@ struct LNReaderView: View {
             // 原地换章后把滚动位置拉回顶部（内容替换不会自动复位）；
             // 清掉首章的恢复位置，避免把上一章的位置套到新章上
             .onChange(of: displayChapter.id) { _ in
+                // b110：章内「下一章」翻章也更新「继续阅读」记录——
+                // 之前只有章节列表点章才写，翻几章后退出，继续阅读仍停进入时那一章
+                LNReadingTracker.recordBook(source: source, book: book, chapter: displayChapter)
                 initialScrollOffset = nil
                 proxy.scrollTo(LNReaderView.topAnchorID, anchor: .top)
             }
@@ -965,6 +966,14 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
         private var restoreTask: Task<Void, Never>?
         private var restoreAttempt = 0
 
+        // b110：滚动节流——原来每 2pt 变化就写一次 UserDefaults（一屏上百次），
+        // 现在最多每 0.5s 落盘一次；离开时把还没写的那次补上。
+        private static let flushInterval: CFTimeInterval = 0.5
+        private var lastFlushTime: CFTimeInterval = 0
+        private var pendingFraction: Double?
+        private var pendingOffset: Double?
+        private var pendingFlushTask: Task<Void, Never>?
+
         init(onScroll: @escaping (Double, Double) -> Void) {
             self.onScroll = onScroll
         }
@@ -1019,6 +1028,10 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
         }
 
         func detach() {
+            // b110：离开前把节流窗口里攒下的最后一次位置写掉，避免丢几十像素
+            flushPending()
+            pendingFlushTask?.cancel()
+            pendingFlushTask = nil
             restoreTask?.cancel()
             restoreTask = nil
             offsetObservation?.invalidate()
@@ -1038,7 +1051,39 @@ private struct LNScrollFractionBridge: UIViewRepresentable {
             guard abs(offset - lastReportedOffset) > 2 else { return }
             lastReportedOffset = offset
             let maxY = Double(scroll.contentSize.height - scroll.bounds.height)
-            onScroll(maxY > 1 ? offset / maxY : 0, offset)
+            let fraction = maxY > 1 ? offset / maxY : 0
+
+            let now = CACurrentMediaTime()
+            if now - lastFlushTime >= Coordinator.flushInterval {
+                lastFlushTime = now
+                pendingFraction = nil
+                pendingOffset = nil
+                onScroll(fraction, offset)
+            } else {
+                pendingFraction = fraction
+                pendingOffset = offset
+                schedulePendingFlush()
+            }
+        }
+
+        /// 节流窗口内不再逐次写盘，0.5s 后把最后一次位置补写
+        private func schedulePendingFlush() {
+            guard pendingFlushTask == nil else { return }
+            // Coordinator 是 @MainActor，Task 继承同一隔离域，醒回来仍在主线程
+            pendingFlushTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(Coordinator.flushInterval * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                self.pendingFlushTask = nil
+                self.flushPending()
+            }
+        }
+
+        private func flushPending() {
+            guard let fraction = pendingFraction, let offset = pendingOffset else { return }
+            pendingFraction = nil
+            pendingOffset = nil
+            lastFlushTime = CACurrentMediaTime()
+            onScroll(fraction, offset)
         }
     }
 }

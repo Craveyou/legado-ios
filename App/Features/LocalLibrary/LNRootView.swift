@@ -527,6 +527,8 @@ struct LNBookListView: View {
     @State private var editMode: EditMode = .inactive
     @State private var selected: Set<LNBook.ID> = []
     @State private var confirmDelete = false
+    /// b110：删除失败不再静默（原来 try? 吞掉错误，点了删除没反应也不提示）
+    @State private var deleteError: String?
 
     var body: some View {
         Group {
@@ -622,15 +624,29 @@ struct LNBookListView: View {
         } message: {
             Text("将删除这些书的所有章节文件，不可恢复。")
         }
+        .alert("删除失败", isPresented: Binding(get: { deleteError != nil },
+                                             set: { if !$0 { deleteError = nil } })) {
+            Button("好") { deleteError = nil }
+        } message: {
+            Text(deleteError ?? "")
+        }
     }
 
     private func deleteSelected() async {
         let targets = books.filter { selected.contains($0.path) }
+        var failures: [String] = []
         for book in targets {
-            try? await source.remove(at: book.path)
+            do {
+                try await source.remove(at: book.path)
+            } catch {
+                failures.append("\(book.title)：\(error.localizedDescription)")
+            }
         }
         selected.removeAll()
         editMode = .inactive
+        if !failures.isEmpty {
+            deleteError = failures.joined(separator: "\n")
+        }
         await load()
     }
 
@@ -667,7 +683,12 @@ struct LNBookListView: View {
     }
 
     private func deleteBook(_ book: LNBook) async {
-        try? await source.remove(at: book.path)
+        do {
+            try await source.remove(at: book.path)
+        } catch {
+            // b110：失败要看得见，否则文件被占用 / 权限不足时像是没反应
+            deleteError = "\(book.title)：\(error.localizedDescription)"
+        }
         await load()
     }
 
@@ -697,6 +718,8 @@ struct LNChapterListView: View {
     @State private var confirmDelete = false
     @ObservedObject private var nav = LNReaderNavigation.shared
     @State private var showReader = false
+    /// b110：删除失败提示（原来 try? 静默吞掉错误）
+    @State private var deleteError: String?
 
     var body: some View {
         // 注意：这里**不能用** List(selection:)。带 selection 绑定的 List 会一直处于
@@ -792,16 +815,32 @@ struct LNChapterListView: View {
         } message: {
             Text("将删除这些章节文件，不可恢复。")
         }
+        .alert("删除失败", isPresented: Binding(get: { deleteError != nil },
+                                             set: { if !$0 { deleteError = nil } })) {
+            Button("好") { deleteError = nil }
+        } message: {
+            Text(deleteError ?? "")
+        }
     }
 
     private func deleteSelected() async {
         let targets = chapters.filter { selected.contains($0.path) }
+        var failures: [String] = []
+        var removed: Set<LNChapter.ID> = []
         for chapter in targets {
-            try? await source.remove(at: chapter.path)
+            do {
+                try await source.remove(at: chapter.path)
+                removed.insert(chapter.path)
+            } catch {
+                failures.append("\(chapter.displayName)：\(error.localizedDescription)")
+            }
         }
-        chapters.removeAll { selected.contains($0.path) }
+        chapters.removeAll { removed.contains($0.path) }
         selected.removeAll()
         editMode = .inactive
+        if !failures.isEmpty {
+            deleteError = failures.joined(separator: "\n")
+        }
     }
 
     private func cancelSelection() {
@@ -810,8 +849,13 @@ struct LNChapterListView: View {
     }
 
     private func deleteChapter(_ chapter: LNChapter) async {
-        try? await source.remove(at: chapter.path)
-        chapters.removeAll { $0.path == chapter.path }
+        do {
+            try await source.remove(at: chapter.path)
+            chapters.removeAll { $0.path == chapter.path }
+        } catch {
+            // b110：失败保留行并提示原因（文件占用 / 权限不足等）
+            deleteError = "\(chapter.displayName)：\(error.localizedDescription)"
+        }
     }
 
     /// 章节行内容：整行 .contentShape(Rectangle()) 保证空白处也可点；
