@@ -101,7 +101,9 @@ struct ReaderComicView: UIViewRepresentable {
         }
 
         func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "comic", for: indexPath) as! ComicCell
+            guard let cell = tableView.dequeueReusableCell(withIdentifier: "comic", for: indexPath) as? ComicCell else {
+                return UITableViewCell()
+            }
             cell.reset()
             cell.backgroundColor = owner.background
             cell.caption.textColor = owner.foreground

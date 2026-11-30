@@ -137,7 +137,9 @@ public struct PreparedRequest: Sendable {
         request.httpShouldHandleCookies = handleCookies
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         if suppressesUserAgent {
-            let mutable = (request as NSURLRequest).mutableCopy() as! NSMutableURLRequest
+            guard let mutable = (request as NSURLRequest).mutableCopy() as? NSMutableURLRequest else {
+                return request
+            }
             URLProtocol.setProperty(true, forKey: "LegadoSuppressUserAgent", in: mutable)
             return mutable as URLRequest
         }

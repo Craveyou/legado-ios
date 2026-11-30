@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.26",
+          "buildVersion": "113",
+          "date": "2026-11-30",
+          "localizedDescription": "build 113（0.2.26）：合集/NAS 的最近在读卡片新增阅读进度条与百分比；TXT 阅读器底部「上一章 / 下一章」点击后菜单保持显示，可连续翻章；清除阅读器与网络层的强制类型转换，异常时不再崩溃。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b113/Legado-panda-reader-b113-progress-keepmenu-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.25",
           "buildVersion": "112",
           "date": "2026-11-30",

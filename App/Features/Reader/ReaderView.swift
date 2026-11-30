@@ -833,7 +833,7 @@ struct ReaderView: View {
 
     private var readerChapterControls: some View {
         HStack(spacing: 16) {
-            readerChromeIconButton("chevron.left", label: "上一章") { moveChapter(-1) }
+            readerChromeIconButton("chevron.left", label: "上一章") { moveChapter(-1, keepingMenu: true) }
                 .disabled(!model.canGoPrevious)
                 .opacity(model.canGoPrevious ? 1 : 0.25)
             VStack(spacing: 8) {
@@ -861,7 +861,7 @@ struct ReaderView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("阅读进度")
             .accessibilityValue(chapterProgress.formatted(.percent.precision(.fractionLength(0))))
-            readerChromeIconButton("chevron.right", label: "下一章") { moveChapter(1) }
+            readerChromeIconButton("chevron.right", label: "下一章") { moveChapter(1, keepingMenu: true) }
                 .disabled(!model.canGoNext)
                 .opacity(model.canGoNext ? 1 : 0.25)
         }
@@ -916,8 +916,10 @@ struct ReaderView: View {
         }
     }
 
-    private func moveChapter(_ direction: Int) {
-        showsReaderMenu = false
+    /// b113：`keepingMenu` 为 true 时（底部工具栏的上一章/下一章）换章后菜单保持显示，
+    /// 方便连续翻章；目录弹窗里的换章仍会收起菜单。
+    private func moveChapter(_ direction: Int, keepingMenu: Bool = false) {
+        if !keepingMenu { showsReaderMenu = false }
         saveProgress(immediate: true)
         readerJumpPosition = nil
         if direction < 0 { model.goPrevious() } else { model.goNext() }

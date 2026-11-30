@@ -126,7 +126,8 @@ struct ReaderScrollView: UIViewRepresentable {
                     }
                 }
                 let newBlocks = parent.chapters.flatMap { layouts[$0.id]?.blocks ?? [] }
-                let layout = view.collectionViewLayout as! ReaderContinuousLayout
+                // b113：布局类型异常时直接放弃这次刷新，不用 as! 崩掉整页
+                guard let layout = view.collectionViewLayout as? ReaderContinuousLayout else { return }
                 let geometry = ReaderContinuousLayout.geometry(
                     blocks: newBlocks, width: view.bounds.width,
                     top: CGFloat(config.paddingTop), bottom: CGFloat(config.paddingBottom),
@@ -187,7 +188,8 @@ struct ReaderScrollView: UIViewRepresentable {
         func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { blocks.count }
 
         func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "text", for: indexPath) as! ReaderScrollCell
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "text", for: indexPath) as? ReaderScrollCell
+            guard let cell else { return UICollectionViewCell() }
             cell.canvas.block = blocks[indexPath.item]
             return cell
         }
@@ -229,7 +231,7 @@ struct ReaderScrollView: UIViewRepresentable {
             parent.onPositionChanged(anchor.chapter, anchor.position)
             let config = parent.configuration
             let chapterRows = blocks.indices.filter { blocks[$0].chapter.chapter.id == anchor.chapter }
-            let layout = view.collectionViewLayout as! ReaderContinuousLayout
+            guard let layout = view.collectionViewLayout as? ReaderContinuousLayout else { return }
             if let first = chapterRows.first, let last = chapterRows.last {
                 let start = layout.frames[first].minY, end = layout.frames[last].maxY
                 let height = max(view.bounds.height, 1)
@@ -277,7 +279,7 @@ struct ReaderScrollView: UIViewRepresentable {
 
         private func captureAnchor() -> Anchor? {
             guard let view, !blocks.isEmpty else { return nil }
-            let layout = view.collectionViewLayout as! ReaderContinuousLayout
+            guard let layout = view.collectionViewLayout as? ReaderContinuousLayout else { return nil }
             // The reading position starts below the configured top padding.
             // Preserve that reference point when earlier chapters are inserted.
             let y = max(view.contentOffset.y + CGFloat(max(parent.configuration.paddingTop, 0)),
@@ -313,7 +315,7 @@ struct ReaderScrollView: UIViewRepresentable {
 
         private func seek(chapter: Int, position: Int, includeHeading: Bool) {
             guard let view else { return }
-            let layout = view.collectionViewLayout as! ReaderContinuousLayout
+            guard let layout = view.collectionViewLayout as? ReaderContinuousLayout else { return }
             let anchor = Anchor(chapter: chapter, position: max(position, 0), inHeading: includeHeading, screenY: 0)
             guard let y = offset(for: anchor, blocks: blocks, frames: layout.frames) else { return }
             let maximum = max(layout.collectionViewContentSize.height - view.bounds.height, 0)

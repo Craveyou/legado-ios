@@ -150,7 +150,17 @@ struct LNReadingRecord: Codable, Equatable {
     var playbackTime: Double?   // 该媒体的播放秒数
     var coverPath: String?      // 电影海报的本地缓存路径（继续阅读卡片贴海报）
 
+    // b113：继续阅读卡片的章数进度（1-based 序号 + 总章数；旧记录为 nil 时不显示进度条）
+    var chapterIndex: Int?
+    var chapterTotal: Int?
+
     var categoryLabel: String { LNCategory(rawValue: category)?.label ?? category }
+
+    /// 0~1 的章节进度；没有章数信息（旧记录 / 电影）时为 nil
+    var chapterProgress: Double? {
+        guard let index = chapterIndex, let total = chapterTotal, total > 0 else { return nil }
+        return min(1, max(0, Double(index + 1) / Double(total)))
+    }
 }
 
 enum LNReadingTracker {
@@ -167,9 +177,11 @@ enum LNReadingTracker {
         source.rootID + "|" + path
     }
 
-    /// 记录一次书籍章打开（LNChapterListView 点章 / 恢复页进章）
+    /// 记录一次书籍章打开（LNChapterListView 点章 / 恢复页进章 / 阅读页翻章）
     static func recordBook(source: any LNLibrarySource, book: LNBook, chapter: LNChapter) {
         let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
+        // b113：连同章序写入，继续阅读卡片据此显示进度条
+        let chapterIndex = book.chapters.firstIndex { $0.path == chapter.path } ?? 0
         let record = LNReadingRecord(
             scope: scope.rawValue,
             category: book.category.rawValue,
@@ -185,7 +197,9 @@ enum LNReadingTracker {
                                             chapterPath: chapter.path),
             playbackPath: nil,
             playbackTime: nil,
-            coverPath: nil
+            coverPath: nil,
+            chapterIndex: chapterIndex,
+            chapterTotal: book.chapters.count
         )
         save(record, scope: scope)
     }
@@ -207,7 +221,9 @@ enum LNReadingTracker {
             scrollOffset: nil,
             playbackPath: item.path,
             playbackTime: Self.playbackSeconds(source: source, path: item.path),
-            coverPath: coverPath
+            coverPath: coverPath,
+            chapterIndex: nil,
+            chapterTotal: nil
         )
         save(record, scope: scope)
     }
@@ -229,7 +245,9 @@ enum LNReadingTracker {
             scrollOffset: nil,
             playbackPath: item.path,
             playbackTime: Self.playbackSeconds(source: source, path: item.path),
-            coverPath: nil
+            coverPath: nil,
+            chapterIndex: nil,
+            chapterTotal: nil
         )
         save(record, scope: scope)
     }

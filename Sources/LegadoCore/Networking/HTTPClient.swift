@@ -226,7 +226,7 @@ public final class URLSessionHTTPTransport: ProxyHTTPTransport, StreamingHTTPTra
     private var cachedSession: URLSession?
 
     public init(configuration: URLSessionConfiguration = .ephemeral, settingsStore: ApplicationSettingsStore = .shared) {
-        self.configuration = configuration.copy() as! URLSessionConfiguration
+        self.configuration = (configuration.copy() as? URLSessionConfiguration) ?? configuration
         self.settingsStore = settingsStore
         self.configuration.httpCookieAcceptPolicy = .always
         self.configuration.httpShouldSetCookies = true
@@ -240,7 +240,7 @@ public final class URLSessionHTTPTransport: ProxyHTTPTransport, StreamingHTTPTra
         lock.lock()
         defer { lock.unlock() }
         if settings == cachedSettings, let cachedSession { return cachedSession }
-        let config = configuration.copy() as! URLSessionConfiguration
+        let config = (configuration.copy() as? URLSessionConfiguration) ?? configuration
         try settings.configure(config)
         let session = URLSession(configuration: config, delegate: LegadoUnsafeTrustDelegate(settingsStore: settingsStore), delegateQueue: nil)
         cachedSession?.finishTasksAndInvalidate()
@@ -373,7 +373,7 @@ public final class URLSessionHTTPTransport: ProxyHTTPTransport, StreamingHTTPTra
 
     public func data(for original: URLRequest, proxy: String) async throws -> HTTPResponse {
         let settings = settingsStore.settings
-        let config = configuration.copy() as! URLSessionConfiguration
+        let config = (configuration.copy() as? URLSessionConfiguration) ?? configuration
         try settings.configure(config, proxyOverride: proxy)
         let session = URLSession(configuration: config, delegate: LegadoUnsafeTrustDelegate(settingsStore: settingsStore, interceptHostsRedirects: false), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }

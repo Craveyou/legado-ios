@@ -700,6 +700,19 @@ private struct LNContinueReadingCard: View {
                 Text("上次\(record.isVideo ? "观看" : "阅读") \(relativeTime)")
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.top, 16)
+                // b113：与书架继续阅读卡片一致的进度提示（章序 / 总章数）
+                if let progress = record.chapterProgress {
+                    HStack(spacing: 10) {
+                        ReadingProgressLine(value: progress)
+                        Text("\(Int((progress * 100).rounded()))%")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 12)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("阅读进度")
+                    .accessibilityValue("\(Int((progress * 100).rounded()))%")
+                }
                 HStack(spacing: 12) {
                     Text(actionLabel)
                     Image(systemName: "arrow.right")
