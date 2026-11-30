@@ -25,7 +25,7 @@
           "date": "2026-11-30",
           "localizedDescription": "build 114（0.2.27）：内部结构整理——合集/NAS 首页与最近在读相关视图拆到独立文件，RootTabView 由 1859 行降到 1565 行，功能与 b113 一致。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b114/Legado-panda-reader-b114-split-unsigned.ipa",
-          "size": 0,
+          "size": 25499935,
           "minOSVersion": "15.0"
         },
         {
