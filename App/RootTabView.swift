@@ -682,7 +682,7 @@ private struct LNContinueReadingCard: View {
     private var actionLabel: String { record.isVideo ? "继续观看" : "继续阅读" }
 
     var body: some View {
-        // b108：横向比例 20(内边距) + 192(文字) + 2(间距) + 108(海报) + 20(内边距) = 342
+        // b109：横向比例 20(内边距) + 187(文字) + 2(间距) + 113(海报) + 20(内边距) = 342
         HStack(alignment: .center, spacing: 2) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(record.categoryLabel)
@@ -715,7 +715,7 @@ private struct LNContinueReadingCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             LNContinueReadingArtwork(record: record)
-                .frame(width: 108, height: 104)
+                .frame(width: 113, height: 104)
                 .accessibilityHidden(true)
         }
         .padding(20)
