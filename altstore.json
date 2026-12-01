@@ -25,7 +25,7 @@
           "date": "2026-12-01",
           "localizedDescription": "build 115（0.2.28）：防御性修复——目录/规则合并改为重复键安全插入、HTTP 请求 URL 缺失去掉强解包、清理已失效的「更新 N 章」标记。功能与 b114 一致。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b115/Legado-panda-reader-b115-defensive-fix-unsigned.ipa",
-          "size": 0,
+          "size": 25497912,
           "minOSVersion": "15.0"
         },
         {
