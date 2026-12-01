@@ -109,8 +109,9 @@ private final class HostsRequestOperation: @unchecked Sendable {
             guard let self, !self.finished else { return }
             if let error { self.finish(.failure(error)); return }
             if let data { self.buffer.append(data) }
+            guard let url = self.request.url else { self.finish(.failure(URLError(.badURL))); return }
             do {
-                if let response = try HostsHTTPResponseDecoder.decode(self.buffer, url: self.request.url!, method: self.request.httpMethod ?? "GET", complete: complete) {
+                if let response = try HostsHTTPResponseDecoder.decode(self.buffer, url: url, method: self.request.httpMethod ?? "GET", complete: complete) {
                     if self.request.httpShouldHandleCookies {
                         let cookies = HTTPCookie.cookies(withResponseHeaderFields: response.headers, for: response.finalURL)
                         cookies.forEach { HTTPCookieStorage.shared.setCookie($0) }

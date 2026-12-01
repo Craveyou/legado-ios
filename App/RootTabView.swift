@@ -404,16 +404,6 @@ private struct BookshelfGridItem: View {
             .aspectRatio(0.70, contentMode: .fit)
             .frame(maxWidth: 180)
             .frame(maxWidth: .infinity)
-            .overlay(alignment: .topTrailing) {
-                if book.lastCheckCount > 0 {
-                    Circle()
-                        .fill(ReadingTheme.coral)
-                        .frame(width: 7, height: 7)
-                        .overlay { Circle().stroke(ReadingTheme.canvas, lineWidth: 2) }
-                        .offset(x: 3, y: -3)
-                        .accessibilityLabel("更新 \(book.lastCheckCount) 章")
-                }
-            }
             Text(book.name)
                 .font(.caption.weight(.semibold))
                 .lineLimit(2)
@@ -817,13 +807,6 @@ private struct BookshelfRow: View {
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                     Spacer(minLength: 0)
-                    if book.lastCheckCount > 0 {
-                        Text("+\(book.lastCheckCount)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(ReadingTheme.accent)
-                            .fixedSize()
-                            .accessibilityLabel("更新 \(book.lastCheckCount) 章")
-                    }
                 }
                 Text(book.author.isEmpty ? "未知作者" : book.author)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)

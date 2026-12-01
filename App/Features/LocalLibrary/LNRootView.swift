@@ -437,7 +437,7 @@ struct LNMovieListView: View {
                 .filter { LNScanner.isVideo($0) }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             movies = videos.map { LNMediaItem(path: $0.path, fileName: $0.name, kind: .video) }
-            sizes = Dictionary(uniqueKeysWithValues: videos.map { ($0.path, $0.size) })
+            sizes = Dictionary(videos.map { ($0.path, $0.size) }, uniquingKeysWith: { first, _ in first })
 
             // 同名封面匹配：去扩展名后完全一致（大小写不敏感），优先常见图片格式
             let images = nodes.filter { LNScanner.isImage($0) }
