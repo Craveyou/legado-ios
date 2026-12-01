@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.30",
+          "buildVersion": "117",
+          "date": "2026-12-01",
+          "localizedDescription": "build 117（0.2.30）：内部结构整理——NASView（1695 行）拆为连接模型/存储、WebDAV 客户端、主页面三个文件。功能与 b116 一致。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b117/Legado-panda-reader-b117-nas-split-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.29",
           "buildVersion": "116",
           "date": "2026-12-01",
