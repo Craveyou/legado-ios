@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
 
 struct OtherSettingsView: View {
     @AppStorage("bookshelfSort") private var bookshelfSort = 0
@@ -28,6 +29,9 @@ struct OtherSettingsView: View {
                 }
             }
             Section("网络与存储") {
+                NavigationLink {
+                    BackupRestoreView()
+                } label: { Label("备份与恢复", systemImage: "externaldrive.badge.timemachine") }
                 NavigationLink {
                     NetworkSettingsView()
                 } label: { Label("网络与缓存设置", systemImage: "network") }
@@ -159,5 +163,192 @@ struct NetworkSettingsView: View {
             DiagnosticLog.shared.record(category: "设置", message: "网络设置已保存")
             dismiss()
         } catch { errorMessage = error.localizedDescription }
+    }
+}
+
+/// b116：备份与恢复。导出为单个 JSON 文件，覆盖：
+/// 阅读排版设置、替换净化规则、TXT 目录规则、最近在读与播放 / 滚动进度。
+/// 书架书籍文件本身与书架阅读进度暂不在备份范围内（书籍文件无法进 JSON，
+/// 进度恢复需要按书名匹配，后续版本再做）。
+struct BackupRestoreView: View {
+    @State private var statusMessage: String?
+    @State private var isWorking = false
+    @State private var showImporter = false
+    @State private var exportURL: URL?
+
+    /// 阅读排版相关的 UserDefaults 键白名单（与阅读器 @AppStorage 一致）
+    private static let preferenceKeys: [String] = [
+        "textSize", "letterSpacing", "lineSpacingExtra", "paragraphSpacing", "paragraphIndent",
+        "paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "textBold", "textFont",
+        "titleMode", "titleSize", "titleTopSpacing", "titleBottomSpacing", "underlineMode",
+        "headerPaddingBottom", "headerPaddingLeft", "headerPaddingRight", "headerPaddingTop",
+        "footerPaddingBottom", "footerPaddingLeft", "footerPaddingRight", "footerPaddingTop",
+        "showHeaderLine", "showFooterLine", "tipHeaderLeft", "tipHeaderMiddle", "tipHeaderRight",
+        "tipFooterLeft", "tipFooterMiddle", "tipFooterRight",
+        "ln.reader.fontSize", "ln.reader.lineSpacing",
+        "bookshelfSort", "defaultHomePage", "ln.books.sort",
+    ]
+
+    /// LN 记录键：最近在读列表（含兼容旧单条）、章内滚动位置、播放进度
+    private static let lnStateKeys: [String] = [
+        "ln.reading.recent.list.local", "ln.reading.recent.list.nas",
+        "ln.reading.recent.local", "ln.reading.recent.nas",
+        "ln.reader.scrollFraction.v1", "ln.playback.progress.v1",
+    ]
+
+    private static var replaceRulesURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Legado", isDirectory: true)
+            .appendingPathComponent("replace-rules.json")
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Button("导出备份", systemImage: "square.and.arrow.up") { Task { await export() } }
+                Button("导入备份", systemImage: "square.and.arrow.down") { showImporter = true }
+            } header: { Text("备份与恢复") } footer: {
+                Text("包含：阅读排版设置、替换净化规则、TXT 目录规则、最近在读与播放 / 滚动进度。书架书籍文件本身不在备份里；导入会覆盖现有同名数据，建议先在另一台设备确认。")
+            }
+            if let exportURL {
+                Section {
+                    ReadingShareLink(item: exportURL) {
+                        Label("分享刚导出的备份文件", systemImage: "square.and.arrow.up")
+                    }
+                } footer: { Text("文件在临时目录，建议通过分享存到「文件」App 或云盘。") }
+            }
+            if let statusMessage {
+                Section {
+                    Text(statusMessage).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("备份与恢复")
+        .navigationBarTitleDisplayMode(.inline)
+        .disabled(isWorking)
+        .overlay { if isWorking { ProgressView("正在处理…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url): Task { await importBackup(url) }
+            case .failure(let error): statusMessage = "选择文件失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: 导出
+
+    @MainActor private func export() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let defaults = UserDefaults.standard
+            var payload: [String: Any] = [
+                "app": "panda-reader-backup",
+                "formatVersion": 1,
+                "exportedAt": ISO8601DateFormatter().string(from: Date()),
+            ]
+
+            var preferences: [String: Any] = [:]
+            for key in Self.preferenceKeys {
+                if let value = defaults.object(forKey: key) { preferences[key] = value }
+            }
+            payload["readingPreferences"] = preferences
+
+            var lnState: [String: Any] = [:]
+            for key in Self.lnStateKeys {
+                // 单条记录与列表存的是 JSON Data，先转成可序列化对象
+                if let data = defaults.data(forKey: key),
+                   let object = try? JSONSerialization.jsonObject(with: data) {
+                    lnState[key] = object
+                } else if let value = defaults.object(forKey: key) {
+                    lnState[key] = value
+                }
+            }
+            payload["lnState"] = lnState
+
+            let database = try LegadoDatabase(url: LegadoDatabase.defaultURL())
+            let txtRepository = SQLiteConfigurationRepository(database: database)
+            let txtRules = try await txtRepository.loadTxtTocRules()
+            payload["txtTocRules"] = try JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(txtRules))
+
+            let replaceRepository = FileReplaceRuleRepository(fileURL: Self.replaceRulesURL)
+            let replaceRules = try await replaceRepository.load()
+            payload["replaceRules"] = try JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(replaceRules))
+
+            let json = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+            let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none)
+                .replacingOccurrences(of: "/", with: "-")
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("熊猫阅读备份-\(stamp).json")
+            try json.write(to: url)
+            exportURL = url
+            statusMessage = "导出完成：阅读排版 \(preferences.count) 项、TXT 目录规则 \(txtRules.count) 条、净化规则 \(replaceRules.count) 条。点下方分享保存到「文件」App 或云盘。"
+            DiagnosticLog.shared.record(category: "备份", message: "备份导出完成")
+        } catch {
+            statusMessage = "导出失败：\(error.localizedDescription)"
+            DiagnosticLog.shared.record(.error, category: "备份", message: error.localizedDescription)
+        }
+    }
+
+    // MARK: 导入
+
+    @MainActor private func importBackup(_ url: URL) async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let secured = url.startAccessingSecurityScopedResource()
+            defer { if secured { url.stopAccessingSecurityScopedResource() } }
+            let raw = try Data(contentsOf: url)
+            guard let payload = try JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                  payload["app"] as? String == "panda-reader-backup" else {
+                throw NSError(domain: "backup", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "不是熊猫阅读导出的备份文件"])
+            }
+
+            var applied: [String] = []
+            let defaults = UserDefaults.standard
+
+            if let preferences = payload["readingPreferences"] as? [String: Any] {
+                for (key, value) in preferences { defaults.set(value, forKey: key) }
+                applied.append("阅读排版设置 \(preferences.count) 项")
+            }
+
+            if let lnState = payload["lnState"] as? [String: Any] {
+                for (key, value) in lnState {
+                    if JSONSerialization.isValidJSONObject(value),
+                       let data = try? JSONSerialization.data(withJSONObject: value) {
+                        defaults.set(data, forKey: key)
+                    } else {
+                        defaults.set(value, forKey: key)
+                    }
+                }
+                applied.append("最近在读与播放 / 滚动进度")
+            }
+
+            if let rules = payload["txtTocRules"] as? [[String: Any]], !rules.isEmpty {
+                let data = try JSONSerialization.data(withJSONObject: rules)
+                let values = try JSONDecoder().decode([TxtTocRule].self, from: data)
+                let database = try LegadoDatabase(url: LegadoDatabase.defaultURL())
+                try await SQLiteConfigurationRepository(database: database).saveTxtTocRules(values)
+                applied.append("TXT 目录规则 \(values.count) 条")
+            }
+
+            if let rules = payload["replaceRules"] as? [[String: Any]], !rules.isEmpty {
+                let data = try JSONSerialization.data(withJSONObject: rules)
+                let values = try JSONDecoder().decode([ReplaceRule].self, from: data)
+                try await FileReplaceRuleRepository(fileURL: Self.replaceRulesURL).save(values)
+                applied.append("替换净化规则 \(values.count) 条")
+            }
+
+            statusMessage = applied.isEmpty
+                ? "备份里没有可恢复的内容。"
+                : "导入完成：\n" + applied.joined(separator: "\n") + "\n\n部分设置重新打开应用后生效。"
+            DiagnosticLog.shared.record(category: "备份", message: "备份导入完成")
+        } catch {
+            statusMessage = "导入失败：\(error.localizedDescription)"
+            DiagnosticLog.shared.record(.error, category: "备份", message: error.localizedDescription)
+        }
     }
 }

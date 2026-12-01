@@ -494,13 +494,35 @@ struct LNMovieListView: View {
                     durations[video.path] = cached
                 }
             }
-            for video in videos where durations[video.path] == nil {
-                Task {
-                    guard let value = await Self.probeDuration(source: source, path: video.path) else { return }
-                    durations[video.path] = value
-                    var all = UserDefaults.standard.dictionary(forKey: Self.durationStoreKey) as? [String: String] ?? [:]
-                    all[Self.durationCacheKey(rootID: rootID, path: video.path, size: sizes[video.path] ?? 0)] = value
-                    UserDefaults.standard.set(all, forKey: Self.durationStoreKey)
+            // b116：时长探测限流 4 路并发——原来每部片一个 Task 同时打 NAS，
+            // 几十部片的海报墙会把连接占满，首次进页反而更慢
+            let pendingVideos = videos.filter { durations[$0.path] == nil }
+            if !pendingVideos.isEmpty {
+                await withTaskGroup(of: (String, String)?.self) { group in
+                    var index = 0
+                    for _ in 0..<min(4, pendingVideos.count) {
+                        let video = pendingVideos[index]
+                        index += 1
+                        group.addTask {
+                            guard let value = await Self.probeDuration(source: source, path: video.path) else { return nil }
+                            return (video.path, value)
+                        }
+                    }
+                    for await result in group {
+                        guard let (path, value) = result else { continue }
+                        durations[path] = value
+                        var all = UserDefaults.standard.dictionary(forKey: Self.durationStoreKey) as? [String: String] ?? [:]
+                        all[Self.durationCacheKey(rootID: rootID, path: path, size: sizes[path] ?? 0)] = value
+                        UserDefaults.standard.set(all, forKey: Self.durationStoreKey)
+                        if index < pendingVideos.count {
+                            let next = pendingVideos[index]
+                            index += 1
+                            group.addTask {
+                                guard let value = await Self.probeDuration(source: source, path: next.path) else { return nil }
+                                return (next.path, value)
+                            }
+                        }
+                    }
                 }
             }
             // b111：这次扫描的结果整份存起来，下次进页面直接秒开

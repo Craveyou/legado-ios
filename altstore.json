@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.29",
+          "buildVersion": "116",
+          "date": "2026-12-01",
+          "localizedDescription": "build 116（0.2.29）：新增「备份与恢复」（我的→其他设置）——阅读排版设置、替换净化规则、TXT 目录规则、最近在读与播放/滚动进度一键导出为 JSON / 从文件导入；电影时长首次探测限流 4 路并发，海报墙首次进入更快更稳。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b116/Legado-panda-reader-b116-backup-probe-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.28",
           "buildVersion": "115",
           "date": "2026-12-01",
