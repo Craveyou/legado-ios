@@ -25,7 +25,7 @@
           "date": "2026-12-02",
           "localizedDescription": "build 119（0.2.32）：彻底移除合集 / NAS 分类页的书名 / 片名搜索框（保留排序）；排查并修复进入分类页转场时顶部导航栏出现白色圆角框的动画问题。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b119/Legado-panda-reader-b119-no-search-unsigned.ipa",
-          "size": 0,
+          "size": 25518190,
           "minOSVersion": "15.0"
         },
         {
