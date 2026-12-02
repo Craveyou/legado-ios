@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.40",
-          "buildVersion": "127",
+          "version": "0.2.41",
+          "buildVersion": "128",
           "date": "2026-12-02",
-          "localizedDescription": "b127：选择/排序/排版按钮的延迟挂载从 650ms 缩短到 500ms，进页后按钮出现更快；其余与 b126 一致。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b127/Legado-panda-reader-b127-delay-500-unsigned.ipa",
+          "localizedDescription": "b128：按钮延迟挂载再缩短到 400ms（贴近转场极限），按钮出现更即时；若转场白框重现会回调。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b128/Legado-panda-reader-b128-delay-400-unsigned.ipa",
           "size": 25523590,
           "minOSVersion": "15.0"
         },
