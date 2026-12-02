@@ -25,7 +25,7 @@
           "date": "2026-12-02",
           "localizedDescription": "b123：回退 b122 的列表样式改动（书列表/章节列表恢复系统默认外观），保留 b121 的转场白框修复，其余与 b121 完全一致。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b123/Legado-panda-reader-b123-revert-list-unsigned.ipa",
-          "size": 25530103,
+          "size": 25522230,
           "minOSVersion": "15.0"
         },
         {
