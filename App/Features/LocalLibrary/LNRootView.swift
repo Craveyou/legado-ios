@@ -650,6 +650,9 @@ struct LNBookListView: View {
                         }
                     }
                 }
+                // b126：iOS 26 把 insetGrouped 顶部留白加大到约 35pt（无公开 API 可调），
+                // 整个列表上移压掉大半——观感与 b111 一致，卡片/分隔线/侧滑/多选不动
+                .padding(.top, -22)
             }
         }
         .navigationTitle(category.label)
@@ -881,6 +884,8 @@ struct LNChapterListView: View {
                 }
             }
         }
+        // b126：同书列表，压掉 iOS 26 加大的 insetGrouped 顶部留白
+        .padding(.top, -22)
         // 章末「下一章」：阅读页直接改 nav.current 原地换章（不退栈、无过渡），
         // 这里不再需要监听 token/dismiss——栈里始终只有一层阅读页，系统返回直接回目录。
         .readingNavigationDestination(isPresented: $showReader) {
