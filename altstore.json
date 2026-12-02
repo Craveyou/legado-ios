@@ -25,7 +25,7 @@
           "date": "2026-12-02",
           "localizedDescription": "b128：按钮延迟挂载再缩短到 400ms（贴近转场极限），按钮出现更即时；若转场白框重现会回调。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b128/Legado-panda-reader-b128-delay-400-unsigned.ipa",
-          "size": 25523590,
+          "size": 25523595,
           "minOSVersion": "15.0"
         },
         {
