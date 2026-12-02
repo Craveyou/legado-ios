@@ -656,6 +656,8 @@ struct LNBookListView: View {
             }
         }
         .navigationTitle(category.label)
+        // b136：按用户要求隐藏系统返回按钮（边缘滑动返回仍可用）
+        .navigationBarBackButtonHidden(true)
         .navigationBarTitleDisplayMode(.inline)
         .lnShowsTabBar()
         .toolbar {
@@ -700,10 +702,10 @@ struct LNBookListView: View {
         }
         .refreshable { await load(force: true) }
         .task { await load() }
-        // b135：延迟压到 250ms（试验档）
+        // b136：延迟压到 100ms（试验档）
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(nanoseconds: 100_000_000)
             toolbarReady = true
         }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },
@@ -921,10 +923,10 @@ struct LNChapterListView: View {
             }
         }
         .task { chapters = book.chapters }
-        // b135：延迟压到 250ms（试验档）
+        // b136：延迟压到 100ms（试验档）
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(nanoseconds: 100_000_000)
             toolbarReady = true
         }
         .alert("删除 \(selected.count) 章？", isPresented: $confirmDelete) {
