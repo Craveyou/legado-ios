@@ -25,7 +25,7 @@
           "date": "2026-12-02",
           "localizedDescription": "b125：移除合集/NAS 共用分类页（书列表、电影列表）的搜索框，只保留排序；b121 转场白框修复不变。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b125/Legado-panda-reader-b125-no-search-unsigned.ipa",
-          "size": 25527361,
+          "size": 25521523,
           "minOSVersion": "15.0"
         },
         {
