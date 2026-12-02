@@ -1,108 +1,6 @@
 import SwiftUI
 @preconcurrency import AVFoundation
 
-/// b129：转场结束探测——替代固定延迟定时器（650→500→400ms 一路压下来的终点方案）。
-/// push 转场期间系统会把导航栏按钮位置预画成白色占位框（b121 结论），
-/// 所以按钮必须等转场完全结束后再挂载。这里通过 UIKit 的
-/// UIViewControllerTransitionCoordinator 注册转场完成回调，转场一结束立即挂载：
-/// 比任何固定延迟都快，也不会提前。探测失效由 450ms 兜底定时器保证按钮最终出现。
-struct LNAfterTransitionReady: ViewModifier {
-    @Binding var isReady: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                LNTransitionProbe(isReady: $isReady)
-                    .frame(width: 0, height: 0)
-                    .accessibilityHidden(true)
-            )
-            .task { // 兜底：UIKit 回调万一没触发，450ms 后必然挂载（≈ 转场时长 + 小余量）
-                guard !isReady else { return }
-                try? await Task.sleep(nanoseconds: 450_000_000)
-                isReady = true
-            }
-    }
-}
-
-/// 零尺寸探测视图：挂在页面背景里，向上找到宿主 UIViewController，
-/// 轮询确认它正处于动画转场中 → 注册完成回调；不在转场（Tab 切换等）→ 立即就绪。
-private struct LNTransitionProbe: UIViewRepresentable {
-    @Binding var isReady: Bool
-
-    /// 仅在主线程访问（Timer 与转场回调都在主线程），标 @unchecked Sendable 以通过
-    /// Swift 6 并发检查
-    final class Coordinator: @unchecked Sendable {
-        var pollTimer: Timer?
-        var registered = false
-        var ticks = 0
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView()
-        v.isHidden = true
-        v.isUserInteractionEnabled = false
-        startPolling(view: v, coordinator: context.coordinator)
-        return v
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        if isReady { stopPolling(context.coordinator) }
-    }
-
-    private func startPolling(view: UIView, coordinator: Coordinator) {
-        coordinator.pollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { timer in
-            coordinator.ticks += 1
-            if isReady || coordinator.ticks > 20 { // 就绪或超过 1 秒：停止轮询（兜底 task 会接管）
-                timer.invalidate()
-                return
-            }
-            guard !coordinator.registered,
-                  let baseVC = view.responderViewController() else { return }
-            // 从宿主 VC 沿 parent 链找正在进行的动画转场（push 中目标页的 coordinator 非空）
-            var vc: UIViewController? = baseVC
-            while let cur = vc {
-                if let tc = cur.transitionCoordinator, tc.isAnimated {
-                    coordinator.registered = true
-                    timer.invalidate()
-                    tc.animate(alongsideTransition: nil) { ctx in
-                        DispatchQueue.main.async {
-                            coordinator.registered = false
-                            if !ctx.isCancelled { isReady = true }
-                        }
-                    }
-                    return
-                }
-                vc = cur.parent
-            }
-            if view.window != nil {
-                // 已上屏但没有任何动画转场（Tab 切换 / 无动画出现）：立即就绪
-                timer.invalidate()
-                isReady = true
-            }
-            // window 尚未挂上：下个 tick 再看
-        }
-    }
-
-    private func stopPolling(_ coordinator: Coordinator) {
-        coordinator.pollTimer?.invalidate()
-        coordinator.pollTimer = nil
-    }
-}
-
-private extension UIView {
-    /// 沿响应链向上找宿主 UIViewController
-    func responderViewController() -> UIViewController? {
-        var r: UIResponder? = next
-        while let cur = r {
-            if let vc = cur as? UIViewController { return vc }
-            r = cur.next
-        }
-        return nil
-    }
-}
-
 /// 分类入口视图：漫画 / 整理 / 短剧（本地），NAS 再加一个「电影」。
 /// 本地 tab 与 NAS tab 的 CategoryView 复用同一个组件，只换 source 与 categories。
 struct LNCategoryView: View {
@@ -802,8 +700,12 @@ struct LNBookListView: View {
         }
         .refreshable { await load(force: true) }
         .task { await load() }
-        // b129：按钮在 push 转场结束的瞬间挂载（精确探测，兜底 450ms）
-        .modifier(LNAfterTransitionReady(isReady: $toolbarReady))
+        // b132：回退 b131 的转场探测（引发闪退），恢复 b128 已验证稳定的定时器方案
+        .task {
+            guard !toolbarReady else { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            toolbarReady = true
+        }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },
                                              set: { if !$0 { errorMessage = nil } })) {
             Button("好") { errorMessage = nil }
@@ -1019,8 +921,12 @@ struct LNChapterListView: View {
             }
         }
         .task { chapters = book.chapters }
-        // b129：按钮在 push 转场结束的瞬间挂载（精确探测，兜底 450ms）
-        .modifier(LNAfterTransitionReady(isReady: $toolbarReady))
+        // b132：回退 b131 的转场探测（引发闪退），恢复 b128 已验证稳定的定时器方案
+        .task {
+            guard !toolbarReady else { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            toolbarReady = true
+        }
         .alert("删除 \(selected.count) 章？", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { Task { await deleteSelected() } }

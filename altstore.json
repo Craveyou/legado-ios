@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.44",
-          "buildVersion": "131",
+          "version": "0.2.45",
+          "buildVersion": "132",
           "date": "2026-12-02",
-          "localizedDescription": "b131：同 b129（按钮挂载改为精确探测转场结束，转场一结束立即出现），修复编译并发检查错误。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b131/Legado-panda-reader-b131-transition-gate-unsigned.ipa",
+          "localizedDescription": "b132：紧急修复 b131 点击漫画/整理分类闪退的问题——回退转场探测组件，恢复 400ms 定时器方案，其余与 b128 一致。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b132/Legado-panda-reader-b132-fix-crash-unsigned.ipa",
           "size": 25521477,
           "minOSVersion": "15.0"
         },
