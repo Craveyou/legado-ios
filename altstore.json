@@ -25,7 +25,7 @@
           "date": "2026-12-03",
           "localizedDescription": "b134：按钮延迟挂载再压到 300ms（试验档，已低于转场时长）。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b134/Legado-panda-reader-b134-delay-300-unsigned.ipa",
-          "size": 25523595,
+          "size": 25523592,
           "minOSVersion": "15.0"
         },
         {
