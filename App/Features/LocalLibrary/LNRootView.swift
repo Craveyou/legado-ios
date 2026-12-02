@@ -581,6 +581,9 @@ struct LNBookListView: View {
     @State private var confirmDelete = false
     /// b110：删除失败不再静默（原来 try? 吞掉错误，点了删除没反应也不提示）
     @State private var deleteError: String?
+    /// b121：push 转场期间系统会把 trailing 按钮位置预画成白色圆角占位框
+    /// （b118/b119/b120 三轮排查定位的真正来源），按钮延迟到转场结束后再挂载
+    @State private var toolbarReady = false
     /// b112：书名搜索 + 排序（排序方式记住）
     @AppStorage("ln.books.sort") private var sortRaw = LNBookSort.nameAsc.rawValue
 
@@ -652,41 +655,52 @@ struct LNBookListView: View {
         .lnShowsTabBar()
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
-                if editMode == .active {
+                if toolbarReady && editMode == .active {
                     Button { cancelSelection() } label: {
                         Text("取消").accessibilityLabel("取消多选")
                     }
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                if editMode == .active {
-                    Button(role: .destructive) { confirmDelete = true } label: {
-                        Image(systemName: "trash").accessibilityLabel("删除选中")
-                    }
-                    .disabled(selected.isEmpty)
-                } else {
-                    Button { editMode = .active } label: {
-                        Text("选择").accessibilityLabel("进入多选模式")
+                // b121：外层再套 toolbarReady——转场期间整个 item 为空，白框不出现
+                if toolbarReady {
+                    if editMode == .active {
+                        Button(role: .destructive) { confirmDelete = true } label: {
+                            Image(systemName: "trash").accessibilityLabel("删除选中")
+                        }
+                        .disabled(selected.isEmpty)
+                    } else {
+                        Button { editMode = .active } label: {
+                            Text("选择").accessibilityLabel("进入多选模式")
+                        }
                     }
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                // b112：排序方式
-                Menu {
-                    Picker("排序", selection: $sortRaw) {
-                        ForEach(LNBookSort.allCases) { option in
-                            Label(option.label, systemImage: option.symbol).tag(option.rawValue)
+                // b112：排序方式（b121：同样延迟挂载）
+                if toolbarReady {
+                    Menu {
+                        Picker("排序", selection: $sortRaw) {
+                            ForEach(LNBookSort.allCases) { option in
+                                Label(option.label, systemImage: option.symbol).tag(option.rawValue)
+                            }
                         }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .accessibilityLabel("排序方式")
                     }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .accessibilityLabel("排序方式")
+                    .disabled(editMode == .active)
                 }
-                .disabled(editMode == .active)
             }
         }
         .refreshable { await load(force: true) }
         .task { await load() }
+        // b121：650ms ≈ push 转场动画时长 + 余量；沿用 b118 验证过的时序
+        .task {
+            guard !toolbarReady else { return }
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            toolbarReady = true
+        }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },
                                              set: { if !$0 { errorMessage = nil } })) {
             Button("好") { errorMessage = nil }
@@ -805,6 +819,8 @@ struct LNChapterListView: View {
     @State private var showReader = false
     /// b110：删除失败提示（原来 try? 静默吞掉错误）
     @State private var deleteError: String?
+    /// b121：同书列表——toolbar 按钮延迟到 push 转场结束后挂载
+    @State private var toolbarReady = false
 
     var body: some View {
         // 注意：这里**不能用** List(selection:)。带 selection 绑定的 List 会一直处于
@@ -874,26 +890,35 @@ struct LNChapterListView: View {
         .lnShowsTabBar()
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
-                if editMode == .active {
+                if toolbarReady && editMode == .active {
                     Button { cancelSelection() } label: {
                         Text("取消").accessibilityLabel("取消多选")
                     }
                 }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                if editMode == .active {
-                    Button(role: .destructive) { confirmDelete = true } label: {
-                        Image(systemName: "trash").accessibilityLabel("删除选中章节")
-                    }
-                    .disabled(selected.isEmpty)
-                } else {
-                    Button { editMode = .active } label: {
-                        Text("选择").accessibilityLabel("进入多选模式")
+                // b121：转场期间整个 item 为空，避免系统预画白色占位框
+                if toolbarReady {
+                    if editMode == .active {
+                        Button(role: .destructive) { confirmDelete = true } label: {
+                            Image(systemName: "trash").accessibilityLabel("删除选中章节")
+                        }
+                        .disabled(selected.isEmpty)
+                    } else {
+                        Button { editMode = .active } label: {
+                            Text("选择").accessibilityLabel("进入多选模式")
+                        }
                     }
                 }
             }
         }
         .task { chapters = book.chapters }
+        // b121：650ms ≈ 转场动画时长 + 余量
+        .task {
+            guard !toolbarReady else { return }
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            toolbarReady = true
+        }
         .alert("删除 \(selected.count) 章？", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { Task { await deleteSelected() } }

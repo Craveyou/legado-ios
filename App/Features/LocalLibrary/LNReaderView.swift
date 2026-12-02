@@ -54,6 +54,9 @@ struct LNReaderView: View {
     // 排版偏好（持久化，正文与图文章共用）
     @AppStorage("ln.reader.fontSize") private var fontSize: Double = 17
     @AppStorage("ln.reader.lineSpacing") private var lineSpacing: Double = 6
+    /// b121：push 转场期间系统会把 trailing 按钮位置预画成白色圆角占位框，
+    /// 按钮延迟到转场结束后再挂载（与书列表/章节列表同一套修复）
+    @State private var toolbarReady = false
 
     var body: some View {
         Group {
@@ -74,7 +77,8 @@ struct LNReaderView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 // b100：漫画是图片 / PDF，没有正文排版，不显示字号设置
                 // iOS 15 下 ToolbarContent 不能是 Optional，所以条件放在 item 内部
-                if book.category != .comic {
+                // b121：再套 toolbarReady——转场期间整个 item 为空，避免白色占位框
+                if toolbarReady && book.category != .comic {
                     Button {
                         showsTypoSettings = true
                     } label: {
@@ -86,6 +90,12 @@ struct LNReaderView: View {
         }
         // 章变化（含原地换章）时重新加载；flow 清空交给 load() 开头处理
         .task(id: displayChapter.id) { await load() }
+        // b121：650ms ≈ push 转场动画时长 + 余量
+        .task {
+            guard !toolbarReady else { return }
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            toolbarReady = true
+        }
         .sheet(isPresented: $showsTypoSettings) {
             LNReaderTypoSettings(fontSize: $fontSize, lineSpacing: $lineSpacing)
         }
