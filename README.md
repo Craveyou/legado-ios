@@ -11,7 +11,7 @@
 ![iOS 15+](https://img.shields.io/badge/iOS-15%2B-315C50)
 ![Swift](https://img.shields.io/badge/Swift-F05138?logo=swift&logoColor=white)
 [![GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue)](LICENSE)
-[![GitHub Release](https://img.shields.io/badge/Release-b123-315C50?logo=github)](https://github.com/Craveyou/legado-ios/releases)
+[![GitHub Release](https://img.shields.io/badge/Release-b124-315C50?logo=github)](https://github.com/Craveyou/legado-ios/releases)
 
 [下载安装](#下载安装) · [主要功能](#主要功能) · [应用截图](#应用截图) · [开始使用](#开始使用) · [问题反馈](https://github.com/Craveyou/legado-ios/issues)
 
@@ -27,7 +27,7 @@
 
 支持 **iOS / iPadOS 15.0 及以上**。
 
-**[前往 GitHub Releases 下载](https://github.com/Craveyou/legado-ios/releases)** — 当前版本 **b123**（0.2.36 build 123）。请下载附件中的 `.ipa` 文件；`Source code` 是源码压缩包。**未签名 IPA 无法在 iOS 上点击直装**，需经以下任一方式安装：
+**[前往 GitHub Releases 下载](https://github.com/Craveyou/legado-ios/releases)** — 当前版本 **b124**（0.2.37 build 124）。请下载附件中的 `.ipa` 文件；`Source code` 是源码压缩包。**未签名 IPA 无法在 iOS 上点击直装**，需经以下任一方式安装：
 
 ### 方式一：AltStore 订阅源（推荐，安装后可直接在手机端更新）
 
@@ -54,9 +54,9 @@
 | 标签 | 功能 |
 | --- | --- |
 | 书架 | 本地 **TXT / EPUB** 导入与阅读；书架分组、排序、继续阅读栏；书签、阅读记录；TXT 自定义目录规则；替换净化 |
-| 合集 | 本地 **漫画 / 整理 / 短剧**：按「部 → 话 / 章」目录浏览，漫画支持图片与 PDF，整理与短剧支持图文混排，短剧可带视频；顶部「最近在读」保留最近 6 条、显示阅读进度，列表可排序 |
+| 合集 | 本地 **漫画 / 整理 / 短剧**：按「部 → 话 / 章」目录浏览，漫画支持图片与 PDF，整理与短剧支持图文混排，短剧可带视频；顶部「最近在读」保留最近 6 条、显示阅读进度，列表可搜索与排序 |
 | 浏览器 | 内嵌浏览器，移动端 / 桌面版 UA 切换；**油猴脚本**支持从文件、剪贴板、文本、网址导入，提供 `GM_addStyle`、`GM_getValue/setValue`、`GM_xmlhttpRequest`、`unsafeWindow` 等接口与运行日志 |
-| NAS | 连自己的**飞牛 NAS**：SMB（内网）与 WebDAV（外网）自动切换；漫画 / 整理 / 短剧 / 电影四类目录可配置、可浏览点选；电影做成海报墙（同名封面、竖版 3 列 / 横版 2 列、显示时长与大小、长按删除）；列表可排序，二次进入直接显示上次结果（扫描缓存），下拉刷新获取新内容 |
+| NAS | 连自己的**飞牛 NAS**：SMB（内网）与 WebDAV（外网）自动切换；漫画 / 整理 / 短剧 / 电影四类目录可配置、可浏览点选；电影做成海报墙（同名封面、竖版 3 列 / 横版 2 列、显示时长与大小、长按删除）；列表可搜索与排序，二次进入直接显示上次结果（扫描缓存），下拉刷新获取新内容 |
 | 我的 | 阅读设置（字号、间距、边距）、外观（跟随系统 / 浅色 / 深色 / E-Ink）、书签、阅读记录；替换净化、TXT 目录规则；NAS 连接与文件管理；其他设置（网络与缓存、运行日志）|
 
 **阅读与播放**
