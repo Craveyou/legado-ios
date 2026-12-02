@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.41",
-          "buildVersion": "128",
+          "version": "0.2.42",
+          "buildVersion": "129",
           "date": "2026-12-02",
-          "localizedDescription": "b128：按钮延迟挂载再缩短到 400ms（贴近转场极限），按钮出现更即时；若转场白框重现会回调。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b128/Legado-panda-reader-b128-delay-400-unsigned.ipa",
+          "localizedDescription": "b129：按钮挂载改为精确探测转场结束——向系统注册 push 转场完成回调，转场一结束按钮立即出现（比 400ms 定时器更快更准），450ms 兜底保证最终出现。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b129/Legado-panda-reader-b129-transition-gate-unsigned.ipa",
           "size": 25523595,
           "minOSVersion": "15.0"
         },

@@ -90,12 +90,8 @@ struct LNReaderView: View {
         }
         // 章变化（含原地换章）时重新加载；flow 清空交给 load() 开头处理
         .task(id: displayChapter.id) { await load() }
-        // b121：400ms ≈ push 转场动画时长 + 余量
-        .task {
-            guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            toolbarReady = true
-        }
+        // b129：按钮在 push 转场结束的瞬间挂载（精确探测，兜底 450ms）
+        .modifier(LNAfterTransitionReady(isReady: $toolbarReady))
         .sheet(isPresented: $showsTypoSettings) {
             LNReaderTypoSettings(fontSize: $fontSize, lineSpacing: $lineSpacing)
         }
