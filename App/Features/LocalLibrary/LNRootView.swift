@@ -569,6 +569,16 @@ struct LNDirectPlayerView: View {
     }
 }
 
+/// b122：plain 列表的自绘行卡片背景。
+/// 替代 insetGrouped 的原因：其顶部留白在 iOS 26 被系统加大且无 API 可调，
+/// plain + 自绘卡片可以做到导航栏下零留白，卡片观感与原来一致。
+fileprivate func lnCardBackground() -> some View {
+    RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .fill(ReadingTheme.groupedCanvas)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 2)
+}
+
 /// 书列表页：支持单选/多选删除
 struct LNBookListView: View {
     let source: any LNLibrarySource
@@ -600,54 +610,64 @@ struct LNBookListView: View {
                                        description: Text(category.hint))
             } else {
                 // 同章节列表：不用 List(selection:)，否则整行点击只会选中不进入（b60 修复）
+                // b122：不用默认 insetGrouped——它的顶部留白在 iOS 26 被系统加大且无 API 可调，
+                // 改 plain 列表 + 自绘卡片背景（视觉与原来一致，顶部空白归零，侧滑/多选保留）
                 List(visibleBooks, id: \.path) { book in
-                    if editMode == .active {
-                        Button {
-                            toggleSelection(book)
-                        } label: {
-                            bookRow(book)
-                        }
-                        .buttonStyle(.plain)
-                    } else if category == .shortDrama, book.chapters.count == 1,
-                              let only = book.chapters.first,
-                              only.path == book.path,
-                              only.kind == .video || only.kind == .audio {
-                        // b97：短剧「单视频文件的剧」点书名直接播放，跳过章节列表
-                        NavigationLink {
-                            LNDirectPlayerView(
-                                item: LNMediaItem(path: only.path,
-                                                  fileName: book.title,
-                                                  kind: only.kind == .audio ? .audio : .video),
-                                source: source,
-                                category: .shortDrama,
-                                bookPath: book.path,
-                                bookTitle: book.title
-                            )
-                        } label: {
-                            bookRow(book)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                Task { await deleteBook(book) }
+                    Group {
+                        if editMode == .active {
+                            Button {
+                                toggleSelection(book)
                             } label: {
-                                Label("删除", systemImage: "trash")
+                                bookRow(book)
                             }
-                        }
-                    } else {
-                        NavigationLink {
-                            LNChapterListView(source: source, book: book)
-                        } label: {
-                            bookRow(book)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                Task { await deleteBook(book) }
+                            .buttonStyle(.plain)
+                        } else if category == .shortDrama, book.chapters.count == 1,
+                                  let only = book.chapters.first,
+                                  only.path == book.path,
+                                  only.kind == .video || only.kind == .audio {
+                            // b97：短剧「单视频文件的剧」点书名直接播放，跳过章节列表
+                            NavigationLink {
+                                LNDirectPlayerView(
+                                    item: LNMediaItem(path: only.path,
+                                                      fileName: book.title,
+                                                      kind: only.kind == .audio ? .audio : .video),
+                                    source: source,
+                                    category: .shortDrama,
+                                    bookPath: book.path,
+                                    bookTitle: book.title
+                                )
                             } label: {
-                                Label("删除", systemImage: "trash")
+                                bookRow(book)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    Task { await deleteBook(book) }
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        } else {
+                            NavigationLink {
+                                LNChapterListView(source: source, book: book)
+                            } label: {
+                                bookRow(book)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    Task { await deleteBook(book) }
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
                             }
                         }
                     }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 36, bottom: 10, trailing: 36))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(lnCardBackground())
                 }
+                .listStyle(.plain)
+                .readingScrollContentBackgroundHidden()
+                .background(ReadingTheme.canvas.ignoresSafeArea())
             }
         }
         .navigationTitle(category.label)
@@ -827,57 +847,66 @@ struct LNChapterListView: View {
         // 选择模式，点击整行只是「选中高亮」，不会触发行内的 Button/NavigationLink——
         // 表现为只有点在文字上才能进章节、点同行空白处只出现高亮（b60 修复）。
         // 现在改成：普通模式 = 整行可点的按钮；多选模式 = 手动勾选（自绘 checkmark）。
+        // b122：与书列表一致——plain + 自绘卡片，去掉 insetGrouped 在 iOS 26 的顶部大留白
         List(chapters, id: \.path) { chapter in
-            if editMode == .active {
-                Button {
-                    toggleSelection(chapter)
-                } label: {
-                    chapterRow(chapter)
-                }
-                .buttonStyle(.plain)
-            } else if book.category == .shortDrama,
-                      chapter.kind == .video || chapter.kind == .audio {
-                // b96：短剧的视频/音频章直接全屏播放，跳过中间的阅读页
-                NavigationLink {
-                    LNDirectPlayerView(
-                        item: LNMediaItem(path: chapter.path,
-                                          fileName: chapter.displayName,
-                                          kind: chapter.kind == .audio ? .audio : .video),
-                        source: source,
-                        category: .shortDrama,
-                        bookPath: book.path,
-                        bookTitle: book.title
-                    )
-                } label: {
-                    chapterRow(chapter)
-                }
-                .buttonStyle(.plain)
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
-                        Task { await deleteChapter(chapter) }
+            Group {
+                if editMode == .active {
+                    Button {
+                        toggleSelection(chapter)
                     } label: {
-                        Label("删除", systemImage: "trash")
+                        chapterRow(chapter)
                     }
-                }
-            } else {
-                Button {
-                    // b88：写入 LN「继续阅读」记录（合集 / NAS Tab 各自显示）
-                    LNReadingTracker.recordBook(source: source, book: book, chapter: chapter)
-                    nav.current = chapter
-                    showReader = true
-                } label: {
-                    chapterRow(chapter)
-                }
-                .buttonStyle(.plain)
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
-                        Task { await deleteChapter(chapter) }
+                    .buttonStyle(.plain)
+                } else if book.category == .shortDrama,
+                          chapter.kind == .video || chapter.kind == .audio {
+                    // b96：短剧的视频/音频章直接全屏播放，跳过中间的阅读页
+                    NavigationLink {
+                        LNDirectPlayerView(
+                            item: LNMediaItem(path: chapter.path,
+                                              fileName: chapter.displayName,
+                                              kind: chapter.kind == .audio ? .audio : .video),
+                            source: source,
+                            category: .shortDrama,
+                            bookPath: book.path,
+                            bookTitle: book.title
+                        )
                     } label: {
-                        Label("删除", systemImage: "trash")
+                        chapterRow(chapter)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            Task { await deleteChapter(chapter) }
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                } else {
+                    Button {
+                        // b88：写入 LN「继续阅读」记录（合集 / NAS Tab 各自显示）
+                        LNReadingTracker.recordBook(source: source, book: book, chapter: chapter)
+                        nav.current = chapter
+                        showReader = true
+                    } label: {
+                        chapterRow(chapter)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            Task { await deleteChapter(chapter) }
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
                     }
                 }
             }
+            .listRowInsets(EdgeInsets(top: 10, leading: 36, bottom: 10, trailing: 36))
+            .listRowSeparator(.hidden)
+            .listRowBackground(lnCardBackground())
         }
+        .listStyle(.plain)
+        .readingScrollContentBackgroundHidden()
+        .background(ReadingTheme.canvas.ignoresSafeArea())
         // 章末「下一章」：阅读页直接改 nav.current 原地换章（不退栈、无过渡），
         // 这里不再需要监听 token/dismiss——栈里始终只有一层阅读页，系统返回直接回目录。
         .readingNavigationDestination(isPresented: $showReader) {
