@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.45",
-          "buildVersion": "132",
+          "version": "0.2.46",
+          "buildVersion": "133",
           "date": "2026-12-02",
-          "localizedDescription": "b132：紧急修复 b131 点击漫画/整理分类闪退的问题——回退转场探测组件，恢复 400ms 定时器方案，其余与 b128 一致。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b132/Legado-panda-reader-b132-fix-crash-unsigned.ipa",
+          "localizedDescription": "b133：按钮延迟挂载再压一档到 350ms（贴住转场结束点），按钮更跟手。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b133/Legado-panda-reader-b133-delay-350-unsigned.ipa",
           "size": 25523594,
           "minOSVersion": "15.0"
         },

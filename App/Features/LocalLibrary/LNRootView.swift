@@ -700,10 +700,10 @@ struct LNBookListView: View {
         }
         .refreshable { await load(force: true) }
         .task { await load() }
-        // b132：回退 b131 的转场探测（引发闪退），恢复 b128 已验证稳定的定时器方案
+        // b133：延迟压到 350ms（贴住转场结束点，最后一档）
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
             toolbarReady = true
         }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },
@@ -921,10 +921,10 @@ struct LNChapterListView: View {
             }
         }
         .task { chapters = book.chapters }
-        // b132：回退 b131 的转场探测（引发闪退），恢复 b128 已验证稳定的定时器方案
+        // b133：延迟压到 350ms（贴住转场结束点，最后一档）
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
             toolbarReady = true
         }
         .alert("删除 \(selected.count) 章？", isPresented: $confirmDelete) {

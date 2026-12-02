@@ -90,10 +90,10 @@ struct LNReaderView: View {
         }
         // 章变化（含原地换章）时重新加载；flow 清空交给 load() 开头处理
         .task(id: displayChapter.id) { await load() }
-        // b132：回退 b131 的转场探测（引发闪退），恢复 b128 已验证稳定的定时器方案
+        // b133：延迟压到 350ms（贴住转场结束点，最后一档）
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
             toolbarReady = true
         }
         .sheet(isPresented: $showsTypoSettings) {
