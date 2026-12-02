@@ -25,7 +25,7 @@
           "date": "2026-12-02",
           "localizedDescription": "b131：同 b129（按钮挂载改为精确探测转场结束，转场一结束立即出现），修复编译并发检查错误。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b131/Legado-panda-reader-b131-transition-gate-unsigned.ipa",
-          "size": 25523595,
+          "size": 25521477,
           "minOSVersion": "15.0"
         },
         {
