@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.35",
-          "buildVersion": "122",
+          "version": "0.2.36",
+          "buildVersion": "123",
           "date": "2026-12-02",
-          "localizedDescription": "b122：删掉书列表/章节列表顶部导航栏下的空白行——列表改为 plain + 自绘卡片背景（观感不变，顶部留白归零），侧滑删除与多选不受影响。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b122/Legado-panda-reader-b122-list-gap-unsigned.ipa",
+          "localizedDescription": "b123：回退 b122 的列表样式改动（书列表/章节列表恢复系统默认外观），保留 b121 的转场白框修复，其余与 b121 完全一致。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b123/Legado-panda-reader-b123-revert-list-unsigned.ipa",
           "size": 25530103,
           "minOSVersion": "15.0"
         },
