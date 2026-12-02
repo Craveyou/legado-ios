@@ -29,7 +29,9 @@ struct LNAfterTransitionReady: ViewModifier {
 private struct LNTransitionProbe: UIViewRepresentable {
     @Binding var isReady: Bool
 
-    final class Coordinator {
+    /// 仅在主线程访问（Timer 与转场回调都在主线程），标 @unchecked Sendable 以通过
+    /// Swift 6 并发检查
+    final class Coordinator: @unchecked Sendable {
         var pollTimer: Timer?
         var registered = false
         var ticks = 0

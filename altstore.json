@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.43",
-          "buildVersion": "130",
+          "version": "0.2.44",
+          "buildVersion": "131",
           "date": "2026-12-02",
-          "localizedDescription": "b130：同 b129（按钮挂载改为精确探测转场结束，转场一结束立即出现），修复编译并发检查错误。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b130/Legado-panda-reader-b130-transition-gate-unsigned.ipa",
+          "localizedDescription": "b131：同 b129（按钮挂载改为精确探测转场结束，转场一结束立即出现），修复编译并发检查错误。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b131/Legado-panda-reader-b131-transition-gate-unsigned.ipa",
           "size": 25523595,
           "minOSVersion": "15.0"
         },
