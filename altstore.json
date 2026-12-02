@@ -25,7 +25,7 @@
           "date": "2026-12-02",
           "localizedDescription": "build 120（0.2.33）：修复进入合集/NAS 分类页时顶部导航栏闪出白色圆角框的问题——不再用 navigationBarHidden 隐藏首页导航栏，改为空标题 + inline 模式，消除 push 转场时的导航栏显隐切换。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b120/Legado-panda-reader-b120-nav-anim-unsigned.ipa",
-          "size": 0,
+          "size": 25517489,
           "minOSVersion": "15.0"
         },
         {
