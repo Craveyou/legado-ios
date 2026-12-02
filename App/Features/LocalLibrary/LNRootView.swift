@@ -26,8 +26,9 @@ struct LNCategoryView: View {
             .padding(.bottom, 30)
         }
         .background(ReadingTheme.canvas.ignoresSafeArea())
-        // 与 NAS tab 一致：隐藏导航栏标题，只保留页面内大标题
-        .navigationBarHidden(true)
+        // b120：改用空标题 + inline，避免 push 时导航栏显隐切换产生白框
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
 

@@ -25,7 +25,10 @@ struct LNCollectionTabView: View {
             .padding(.bottom, 30)
         }
         .background(ReadingTheme.canvas.ignoresSafeArea())
-        .navigationBarHidden(true)
+        // b120：不用 navigationBarHidden——push 到分类页时导航栏显隐切换会在
+        // 转场期间把 toolbar 画成白色占位框。改用空标题 + inline，导航栏始终存在。
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("ln.collection.scroll")
         .onAppear { recentRecords = LNReadingTracker.recents(.local) }
     }
@@ -59,7 +62,9 @@ struct NASCollectionTabView: View {
             .padding(.bottom, 30)
         }
         .background(ReadingTheme.canvas.ignoresSafeArea())
-        .navigationBarHidden(true)
+        // b120：同上，避免导航栏显隐切换造成的转场白框
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("nas.collection.scroll")
         .onAppear { recentRecords = LNReadingTracker.recents(.nas) }
     }
