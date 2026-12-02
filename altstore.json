@@ -25,7 +25,7 @@
           "date": "2026-12-02",
           "localizedDescription": "b126：书列表/章节列表整体上移，压掉 iOS 26 加大的列表顶部空白行（外观、侧滑、多选均不变）。已核实空白与搜索框无关，是系统列表样式的顶部留白被新系统放大。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b126/Legado-panda-reader-b126-top-gap-unsigned.ipa",
-          "size": 25521523,
+          "size": 25523595,
           "minOSVersion": "15.0"
         },
         {
