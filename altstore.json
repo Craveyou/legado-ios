@@ -25,7 +25,7 @@
           "date": "2026-12-03",
           "localizedDescription": "b137：修复隐藏返回按钮后边缘滑动返回失效（重新接管系统手势）；电影目录也隐藏返回按钮；按钮延迟压到 50ms。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b137/Legado-panda-reader-b137-swipeback-50ms-unsigned.ipa",
-          "size": 25521211,
+          "size": 25521669,
           "minOSVersion": "15.0"
         },
         {
