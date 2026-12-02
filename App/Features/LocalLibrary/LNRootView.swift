@@ -153,6 +153,8 @@ struct LNMovieListView: View {
     @State private var deleteError: String?
     /// b112：片名搜索
     @State private var query = ""
+    /// b118：等 push 转场结束再挂搜索框，避免动画期间搜索栏与标题重叠
+    @State private var searchReady = false
 
     /// 3 列竖版海报（截图样式）
     private let posterColumns = [
@@ -201,10 +203,14 @@ struct LNMovieListView: View {
         .navigationTitle(LNCategory.movie.label)
         .navigationBarTitleDisplayMode(.inline)
         .lnShowsTabBar()
-        .searchable(text: $query,
-                    placement: .navigationBarDrawer(displayMode: .automatic),
-                    prompt: "搜索片名")
+        // b118：搜索框延迟挂载，避开 push 转场期间的导航栏动画
+        .modifier(LNSearchableWhenReady(enabled: searchReady, text: $query, prompt: "搜索片名"))
         .task { await load() }
+        // b118：只等转场动画，不等目录扫描（NAS 上可能要几秒）
+        .task {
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            searchReady = true
+        }
         .refreshable { await load(force: true) }
         .alert("删除确认", isPresented: $showDeleteConfirm, presenting: movieToDelete) { movie in
             Button("取消", role: .cancel) {}
@@ -599,6 +605,8 @@ struct LNBookListView: View {
     /// b112：书名搜索 + 排序（排序方式记住）
     @State private var query = ""
     @AppStorage("ln.books.sort") private var sortRaw = LNBookSort.nameAsc.rawValue
+    /// b118：等 push 转场结束再挂搜索框，避免动画期间搜索栏与标题重叠
+    @State private var searchReady = false
 
     private var sort: LNBookSort { LNBookSort(rawValue: sortRaw) ?? .nameAsc }
 
@@ -710,12 +718,17 @@ struct LNBookListView: View {
                 .disabled(editMode == .active)
             }
         }
-        // b112：书名搜索（只在有书时出现，空库不占位）
-        .searchable(text: $query,
-                    placement: .navigationBarDrawer(displayMode: .automatic),
-                    prompt: "搜索\(category.label)名称")
+        // b118：搜索框延迟挂载，避开 push 转场期间的导航栏动画
+        .modifier(LNSearchableWhenReady(enabled: searchReady,
+                                        text: $query,
+                                        prompt: "搜索\(category.label)名称"))
         .refreshable { await load(force: true) }
         .task { await load() }
+        // b118：只等转场动画，不等目录扫描（NAS 上可能要几秒）
+        .task {
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            searchReady = true
+        }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },
                                              set: { if !$0 { errorMessage = nil } })) {
             Button("好") { errorMessage = nil }
@@ -1007,6 +1020,27 @@ struct LNChapterListView: View {
         case .text: return "doc.text"
         case .video: return "play.rectangle"
         case .audio: return "waveform"
+        }
+    }
+}
+
+// MARK: - b118：搜索框延迟挂载（修 push 转场时搜索栏闪烁/错位）
+
+/// iOS 15 上 `.searchable` 若在新页面 push 转场期间就挂上，
+/// 搜索栏会在动画中短暂画在导航栏标题旁边（白色圆角框），与标题重叠。
+/// 等动画结束再挂，视觉与交互都不变，只是搜索框晚约 0.6 秒出现。
+private struct LNSearchableWhenReady: ViewModifier {
+    let enabled: Bool
+    @Binding var text: String
+    let prompt: String
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $text,
+                               placement: .navigationBarDrawer(displayMode: .automatic),
+                               prompt: prompt)
+        } else {
+            content
         }
     }
 }

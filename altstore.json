@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.31",
+          "buildVersion": "118",
+          "date": "2026-12-02",
+          "localizedDescription": "build 118（0.2.31）：修复进入漫画/整理/短剧/电影分类页时，顶部搜索框在转场动画期间与标题重叠闪烁的问题（改为转场结束后再挂搜索栏）。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b118/Legado-panda-reader-b118-search-anim-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.2.30",
           "buildVersion": "117",
           "date": "2026-12-01",
