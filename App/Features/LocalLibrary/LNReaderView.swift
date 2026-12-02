@@ -90,10 +90,10 @@ struct LNReaderView: View {
         }
         // 章变化（含原地换章）时重新加载；flow 清空交给 load() 开头处理
         .task(id: displayChapter.id) { await load() }
-        // b134：延迟压到 300ms（已低于转场时长，试验档）
+        // b135：延迟压到 250ms（试验档）
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             toolbarReady = true
         }
         .sheet(isPresented: $showsTypoSettings) {
