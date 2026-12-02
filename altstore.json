@@ -20,12 +20,12 @@
       ],
       "versions": [
         {
-          "version": "0.2.34",
-          "buildVersion": "121",
+          "version": "0.2.35",
+          "buildVersion": "122",
           "date": "2026-12-02",
-          "localizedDescription": "b121：转场白框第四轮修复——合集/NAS 目标页（书列表/章节列表/阅读页）toolbar 按钮延迟到 push 转场结束后挂载，转场期间导航栏不再出现白色圆角占位框。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b121/Legado-panda-reader-b121-toolbar-delay-unsigned.ipa",
-          "size": 25522214,
+          "localizedDescription": "b122：删掉书列表/章节列表顶部导航栏下的空白行——列表改为 plain + 自绘卡片背景（观感不变，顶部留白归零），侧滑删除与多选不受影响。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b122/Legado-panda-reader-b122-list-gap-unsigned.ipa",
+          "size": 25530103,
           "minOSVersion": "15.0"
         },
         {
