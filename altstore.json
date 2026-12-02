@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.37",
-          "buildVersion": "124",
+          "version": "0.2.38",
+          "buildVersion": "125",
           "date": "2026-12-02",
-          "localizedDescription": "b124：代码回退到 b117 基线（书列表/电影列表恢复搜索框、合集/NAS 导航栏样式还原），叠加 b121 已验证的白框修复——目标页 toolbar 与搜索框均延迟到转场结束后挂载。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b124/Legado-panda-reader-b124-b117-base-unsigned.ipa",
+          "localizedDescription": "b125：移除合集/NAS 共用分类页（书列表、电影列表）的搜索框，只保留排序；b121 转场白框修复不变。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b125/Legado-panda-reader-b125-no-search-unsigned.ipa",
           "size": 25527361,
           "minOSVersion": "15.0"
         },

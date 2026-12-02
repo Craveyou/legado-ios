@@ -1,25 +1,6 @@
 import SwiftUI
 @preconcurrency import AVFoundation
 
-/// b124：恢复 b112 搜索框时配套的延迟挂载（b118 思路 + b121 验证过的 650ms 时序）。
-/// push 转场期间系统会把 .searchable 搜索栏提前画进导航栏（白色圆角框来源之一），
-/// ready=false 时不挂 .searchable，转场干净结束后约半秒搜索框才出现。
-struct LNSearchableWhenReady: ViewModifier {
-    @Binding var ready: Bool
-    @Binding var text: String
-    var prompt: String
-
-    func body(content: Content) -> some View {
-        if ready {
-            content.searchable(text: $text,
-                               placement: .navigationBarDrawer(displayMode: .automatic),
-                               prompt: prompt)
-        } else {
-            content
-        }
-    }
-}
-
 /// 分类入口视图：漫画 / 整理 / 短剧（本地），NAS 再加一个「电影」。
 /// 本地 tab 与 NAS tab 的 CategoryView 复用同一个组件，只换 source 与 categories。
 struct LNCategoryView: View {
@@ -171,10 +152,6 @@ struct LNMovieListView: View {
     @State private var movieToDelete: LNMediaItem?
     @State private var showDeleteConfirm = false
     @State private var deleteError: String?
-    /// b112：片名搜索（b124：随 b117 版本恢复）
-    @State private var query = ""
-    /// b124：转场结束后再挂搜索框（与 toolbar 延迟同一套修复）
-    @State private var searchReady = false
 
     /// 3 列竖版海报（截图样式）
     private let posterColumns = [
@@ -200,10 +177,6 @@ struct LNMovieListView: View {
                 ReadingUnavailableView("还没有电影",
                                        systemImage: "film",
                                        description: Text(LNCategory.movie.hint))
-            } else if visibleMovies.isEmpty {
-                ReadingUnavailableView("没有匹配的影片",
-                                       systemImage: "magnifyingglass",
-                                       description: Text("换个关键词试试，或清空搜索框。"))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -223,15 +196,7 @@ struct LNMovieListView: View {
         .navigationTitle(LNCategory.movie.label)
         .navigationBarTitleDisplayMode(.inline)
         .lnShowsTabBar()
-        // b124：书名搜索恢复（b117 版本），延迟挂载避免转场白框
-        .modifier(LNSearchableWhenReady(ready: $searchReady, text: $query, prompt: "搜索片名"))
         .task { await load() }
-        // b124：650ms ≈ push 转场动画时长 + 余量
-        .task {
-            guard !searchReady else { return }
-            try? await Task.sleep(nanoseconds: 650_000_000)
-            searchReady = true
-        }
         .refreshable { await load(force: true) }
         .alert("删除确认", isPresented: $showDeleteConfirm, presenting: movieToDelete) { movie in
             Button("取消", role: .cancel) {}
@@ -252,18 +217,11 @@ struct LNMovieListView: View {
 
     /// 无封面 / 未知比例的视频都归竖版组（默认海报墙样式）
     private var portraitMovies: [LNMediaItem] {
-        visibleMovies.filter { (coverRatios[$0.path] ?? 0.75) < 1 }
+        movies.filter { (coverRatios[$0.path] ?? 0.75) < 1 }
     }
 
     private var landscapeMovies: [LNMediaItem] {
-        visibleMovies.filter { (coverRatios[$0.path] ?? 0.75) >= 1 }
-    }
-
-    /// b112：片名搜索（只影响显示，不改变缓存与分组来源；b124：随 b117 版本恢复）
-    private var visibleMovies: [LNMediaItem] {
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return movies }
-        return movies.filter { $0.fileName.localizedCaseInsensitiveContains(trimmed) }
+        movies.filter { (coverRatios[$0.path] ?? 0.75) >= 1 }
     }
 
     private func posterGrid(_ items: [LNMediaItem], columns: [GridItem]) -> some View {
@@ -626,21 +584,13 @@ struct LNBookListView: View {
     /// b121：push 转场期间系统会把 trailing 按钮位置预画成白色圆角占位框
     /// （b118/b119/b120 三轮排查定位的真正来源），按钮延迟到转场结束后再挂载
     @State private var toolbarReady = false
-    /// b112：书名搜索 + 排序（排序方式记住；b124：搜索随 b117 版本恢复）
-    @State private var query = ""
-    /// b124：转场结束后再挂搜索框（与 toolbar 延迟同一套修复）
-    @State private var searchReady = false
+    /// b112：排序方式记住（b125：合集/NAS 搜索框再次移除，只保留排序）
     @AppStorage("ln.books.sort") private var sortRaw = LNBookSort.nameAsc.rawValue
 
     private var sort: LNBookSort { LNBookSort(rawValue: sortRaw) ?? .nameAsc }
 
-    /// 过滤 + 排序后的列表（搜索只影响显示，不影响缓存与删除集合）
-    private var visibleBooks: [LNBook] {
-        let matched = query.trimmingCharacters(in: .whitespaces).isEmpty
-            ? books
-            : books.filter { $0.title.localizedCaseInsensitiveContains(query) }
-        return sort.sorted(matched)
-    }
+    /// 排序后的列表
+    private var visibleBooks: [LNBook] { sort.sorted(books) }
 
     var body: some View {
         Group {
@@ -648,10 +598,6 @@ struct LNBookListView: View {
                 ReadingUnavailableView("还没有\(category.label)",
                                        systemImage: category.symbol,
                                        description: Text(category.hint))
-            } else if visibleBooks.isEmpty {
-                ReadingUnavailableView("没有匹配的书",
-                                       systemImage: "magnifyingglass",
-                                       description: Text("换个关键词试试，或清空搜索框。"))
             } else {
                 // 同章节列表：不用 List(selection:)，否则整行点击只会选中不进入（b60 修复）
                 // b123：回退 b122 的 plain+自绘卡片改动，恢复系统默认 insetGrouped 样式；
@@ -749,17 +695,13 @@ struct LNBookListView: View {
                 }
             }
         }
-        // b112：书名搜索（只在有书时出现，空库不占位）；b124：延迟挂载避免转场白框
-        .modifier(LNSearchableWhenReady(ready: $searchReady, text: $query,
-                                        prompt: "搜索\(category.label)名称"))
         .refreshable { await load(force: true) }
         .task { await load() }
-        // b121：650ms ≈ push 转场动画时长 + 余量；b124：搜索框与 toolbar 同一时刻挂载
+        // b121：650ms ≈ push 转场动画时长 + 余量；b125：只保留 toolbar 延迟挂载
         .task {
             guard !toolbarReady else { return }
             try? await Task.sleep(nanoseconds: 650_000_000)
             toolbarReady = true
-            searchReady = true
         }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },
                                              set: { if !$0 { errorMessage = nil } })) {
