@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.46",
-          "buildVersion": "133",
-          "date": "2026-12-02",
-          "localizedDescription": "b133：按钮延迟挂载再压一档到 350ms（贴住转场结束点），按钮更跟手。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b133/Legado-panda-reader-b133-delay-350-unsigned.ipa",
+          "version": "0.2.47",
+          "buildVersion": "134",
+          "date": "2026-12-03",
+          "localizedDescription": "b134：按钮延迟挂载再压到 300ms（试验档，已低于转场时长）。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b134/Legado-panda-reader-b134-delay-300-unsigned.ipa",
           "size": 25523595,
           "minOSVersion": "15.0"
         },
