@@ -1,6 +1,47 @@
 import SwiftUI
 @preconcurrency import AVFoundation
 
+/// b137：SwiftUI 在隐藏返回按钮（navigationBarBackButtonHidden）时会连带禁用
+/// 边缘滑动返回。这里在页面挂载后重新启用导航控制器的
+/// interactivePopGestureRecognizer，并把 delegate 换成「返回栈多于一层就允许」，
+/// 恢复系统的手势返回行为。
+private struct LNSwipeBackEnabler: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        let vc = UIViewController()
+        vc.view.backgroundColor = .clear
+        vc.view.isUserInteractionEnabled = false
+        return vc
+    }
+
+    func updateUIViewController(_ vc: UIViewController, context: Context) {
+        // 首次 update 时 VC 可能尚未挂进导航栈，异步再试一次
+        apply(to: vc.navigationController, context: context)
+        let coordinator = context.coordinator
+        DispatchQueue.main.async {
+            apply(to: vc.navigationController, context: context, coordinator: coordinator)
+        }
+    }
+
+    private func apply(to nav: UINavigationController?,
+                       context: Context,
+                       coordinator: ControllerDelegate? = nil) {
+        guard let nav else { return }
+        let delegate = coordinator ?? context.coordinator
+        delegate.nav = nav
+        nav.interactivePopGestureRecognizer?.isEnabled = true
+        nav.interactivePopGestureRecognizer?.delegate = delegate
+    }
+
+    func makeCoordinator() -> ControllerDelegate { ControllerDelegate() }
+
+    final class ControllerDelegate: NSObject, UIGestureRecognizerDelegate {
+        weak var nav: UINavigationController?
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            (nav?.viewControllers.count ?? 0) > 1
+        }
+    }
+}
+
 /// 分类入口视图：漫画 / 整理 / 短剧（本地），NAS 再加一个「电影」。
 /// 本地 tab 与 NAS tab 的 CategoryView 复用同一个组件，只换 source 与 categories。
 struct LNCategoryView: View {
@@ -194,6 +235,9 @@ struct LNMovieListView: View {
             }
         }
         .navigationTitle(LNCategory.movie.label)
+        // b137：电影目录同样隐藏系统返回按钮，并恢复边缘滑动返回
+        .navigationBarBackButtonHidden(true)
+        .background(LNSwipeBackEnabler())
         .navigationBarTitleDisplayMode(.inline)
         .lnShowsTabBar()
         .task { await load() }
@@ -656,8 +700,9 @@ struct LNBookListView: View {
             }
         }
         .navigationTitle(category.label)
-        // b136：按用户要求隐藏系统返回按钮（边缘滑动返回仍可用）
+        // b136：按用户要求隐藏系统返回按钮（b137：用 LNSwipeBackEnabler 恢复边缘滑动返回）
         .navigationBarBackButtonHidden(true)
+        .background(LNSwipeBackEnabler())
         .navigationBarTitleDisplayMode(.inline)
         .lnShowsTabBar()
         .toolbar {
@@ -702,10 +747,10 @@ struct LNBookListView: View {
         }
         .refreshable { await load(force: true) }
         .task { await load() }
-        // b136：延迟压到 100ms（试验档）
+        // b137：延迟压到 50ms（试验档）
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(nanoseconds: 50_000_000)
             toolbarReady = true
         }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },
@@ -923,10 +968,10 @@ struct LNChapterListView: View {
             }
         }
         .task { chapters = book.chapters }
-        // b136：延迟压到 100ms（试验档）
+        // b137：延迟压到 50ms（试验档）
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(nanoseconds: 50_000_000)
             toolbarReady = true
         }
         .alert("删除 \(selected.count) 章？", isPresented: $confirmDelete) {

@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.49",
-          "buildVersion": "136",
+          "version": "0.2.50",
+          "buildVersion": "137",
           "date": "2026-12-03",
-          "localizedDescription": "b136：隐藏书列表的系统返回按钮（边缘滑动返回仍可用）；按钮延迟挂载压到 100ms。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b136/Legado-panda-reader-b136-no-back-100ms-unsigned.ipa",
+          "localizedDescription": "b137：修复隐藏返回按钮后边缘滑动返回失效（重新接管系统手势）；电影目录也隐藏返回按钮；按钮延迟压到 50ms。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b137/Legado-panda-reader-b137-swipeback-50ms-unsigned.ipa",
           "size": 25521211,
           "minOSVersion": "15.0"
         },
