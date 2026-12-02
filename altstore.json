@@ -20,12 +20,12 @@
       ],
       "versions": [
         {
-          "version": "0.2.33",
-          "buildVersion": "120",
+          "version": "0.2.34",
+          "buildVersion": "121",
           "date": "2026-12-02",
-          "localizedDescription": "build 120（0.2.33）：修复进入合集/NAS 分类页时顶部导航栏闪出白色圆角框的问题——不再用 navigationBarHidden 隐藏首页导航栏，改为空标题 + inline 模式，消除 push 转场时的导航栏显隐切换。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b120/Legado-panda-reader-b120-nav-anim-unsigned.ipa",
-          "size": 25517489,
+          "localizedDescription": "b121：转场白框第四轮修复——合集/NAS 目标页（书列表/章节列表/阅读页）toolbar 按钮延迟到 push 转场结束后挂载，转场期间导航栏不再出现白色圆角占位框。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b121/Legado-panda-reader-b121-toolbar-delay-unsigned.ipa",
+          "size": 25522214,
           "minOSVersion": "15.0"
         },
         {
