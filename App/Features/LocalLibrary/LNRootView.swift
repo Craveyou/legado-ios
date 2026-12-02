@@ -32,6 +32,7 @@ private struct LNTransitionProbe: UIViewRepresentable {
     final class Coordinator {
         var pollTimer: Timer?
         var registered = false
+        var ticks = 0
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -49,10 +50,9 @@ private struct LNTransitionProbe: UIViewRepresentable {
     }
 
     private func startPolling(view: UIView, coordinator: Coordinator) {
-        var ticks = 0
         coordinator.pollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { timer in
-            ticks += 1
-            if isReady || ticks > 20 { // 就绪或超过 1 秒：停止轮询（兜底 task 会接管）
+            coordinator.ticks += 1
+            if isReady || coordinator.ticks > 20 { // 就绪或超过 1 秒：停止轮询（兜底 task 会接管）
                 timer.invalidate()
                 return
             }
