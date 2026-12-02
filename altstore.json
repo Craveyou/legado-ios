@@ -25,7 +25,7 @@
           "date": "2026-12-02",
           "localizedDescription": "b127：选择/排序/排版按钮的延迟挂载从 650ms 缩短到 500ms，进页后按钮出现更快；其余与 b126 一致。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b127/Legado-panda-reader-b127-delay-500-unsigned.ipa",
-          "size": 25523595,
+          "size": 25523590,
           "minOSVersion": "15.0"
         },
         {
