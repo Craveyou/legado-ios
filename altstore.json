@@ -20,11 +20,11 @@
       ],
       "versions": [
         {
-          "version": "0.2.39",
-          "buildVersion": "126",
+          "version": "0.2.40",
+          "buildVersion": "127",
           "date": "2026-12-02",
-          "localizedDescription": "b126：书列表/章节列表整体上移，压掉 iOS 26 加大的列表顶部空白行（外观、侧滑、多选均不变）。已核实空白与搜索框无关，是系统列表样式的顶部留白被新系统放大。",
-          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b126/Legado-panda-reader-b126-top-gap-unsigned.ipa",
+          "localizedDescription": "b127：选择/排序/排版按钮的延迟挂载从 650ms 缩短到 500ms，进页后按钮出现更快；其余与 b126 一致。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b127/Legado-panda-reader-b127-delay-500-unsigned.ipa",
           "size": 25523595,
           "minOSVersion": "15.0"
         },

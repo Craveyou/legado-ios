@@ -700,10 +700,10 @@ struct LNBookListView: View {
         }
         .refreshable { await load(force: true) }
         .task { await load() }
-        // b121：650ms ≈ push 转场动画时长 + 余量；b125：只保留 toolbar 延迟挂载
+        // b121：500ms ≈ push 转场动画时长 + 余量；b125：只保留 toolbar 延迟挂载
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 650_000_000)
+            try? await Task.sleep(nanoseconds: 500_000_000)
             toolbarReady = true
         }
         .alert("读取失败", isPresented: Binding(get: { errorMessage != nil },
@@ -921,10 +921,10 @@ struct LNChapterListView: View {
             }
         }
         .task { chapters = book.chapters }
-        // b121：650ms ≈ 转场动画时长 + 余量
+        // b121：500ms ≈ 转场动画时长 + 余量
         .task {
             guard !toolbarReady else { return }
-            try? await Task.sleep(nanoseconds: 650_000_000)
+            try? await Task.sleep(nanoseconds: 500_000_000)
             toolbarReady = true
         }
         .alert("删除 \(selected.count) 章？", isPresented: $confirmDelete) {
