@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.54",
+          "buildVersion": "141",
+          "date": "2026-12-05",
+          "localizedDescription": "b141：P3b —— 26 处空状态换原生 ContentUnavailableView（视觉零变化）、删 3 段死代码、门禁改为部署目标一致性校验。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b141/Legado-xiaohuanxiong-ios26-b141-unsigned.ipa",
+          "size": 25401326,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.53",
           "buildVersion": "140",
           "date": "2026-12-05",
