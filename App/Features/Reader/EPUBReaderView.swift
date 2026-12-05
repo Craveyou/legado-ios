@@ -216,8 +216,8 @@ struct EPUBReaderView: View {
             activity.beginReading(model.book)
             await model.open(preferences: preferences)
         }
-        .onChange(of: preferences) { model.apply($0) }
-        .onChange(of: scenePhase) { phase in
+        .onChange(of: preferences) { _, newValue in model.apply(newValue) }
+        .onChange(of: scenePhase) { _, phase in
             if phase != .active { saveProgress(); Task { await activity.endReading(model.book) } }
             else { activity.beginReading(model.book) }
         }

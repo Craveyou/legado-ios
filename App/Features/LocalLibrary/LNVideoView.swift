@@ -839,11 +839,6 @@ private struct LNKSPlayerFullscreen: View {
         .statusBar(hidden: true)
     }
 
-    /// 旋转图标：iOS 16+ 用「屏幕旋转」专属符号，旧系统退回环形箭头（都保证能渲染）
-    private var rotorSymbol: String {
-        if #available(iOS 16.0, *) {
-            return "rectangle.portrait.rotate"
-        }
-        return "arrow.clockwise"
-    }
+    /// 旋转图标：iOS 16+ 专属符号「屏幕旋转」
+    private var rotorSymbol: String { "rectangle.portrait.rotate" }
 }

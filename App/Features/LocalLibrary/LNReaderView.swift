@@ -221,7 +221,7 @@ struct LNReaderView: View {
             }
             // 原地换章后把滚动位置拉回顶部（内容替换不会自动复位）；
             // 清掉首章的恢复位置，避免把上一章的位置套到新章上
-            .onChange(of: displayChapter.id) { _ in
+            .onChange(of: displayChapter.id) { _, _ in
                 // b110：章内「下一章」翻章也更新「继续阅读」记录——
                 // 之前只有章节列表点章才写，翻几章后退出，继续阅读仍停进入时那一章
                 LNReadingTracker.recordBook(source: source, book: book, chapter: displayChapter)
@@ -229,7 +229,7 @@ struct LNReaderView: View {
                 proxy.scrollTo(LNReaderView.topAnchorID, anchor: .top)
             }
             // 大图退出（X / 上滑 / 末页再滑）：定位到退出时的那张图
-            .onChange(of: previewExitAnchor) { anchor in
+            .onChange(of: previewExitAnchor) { _, anchor in
                 guard let anchor else { return }
                 withAnimation(nil) {
                     proxy.scrollTo(anchor, anchor: .center)

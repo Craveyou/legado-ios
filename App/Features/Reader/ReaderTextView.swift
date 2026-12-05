@@ -111,12 +111,7 @@ struct ReaderTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         // Pagination uses NSLayoutManager. Start in TextKit 1 rather than
         // switching a TextKit 2 view after its content size has been computed.
-        let view: ReaderLayoutTextView
-        if #available(iOS 16.0, *) {
-            view = ReaderLayoutTextView(usingTextLayoutManager: false)
-        } else {
-            view = ReaderLayoutTextView(frame: .zero)
-        }
+        let view = ReaderLayoutTextView(usingTextLayoutManager: false)
         view.onLayout = { [weak coordinator = context.coordinator] view in
             coordinator?.reportPage(in: view)
             coordinator?.reportPageRanges(in: view)

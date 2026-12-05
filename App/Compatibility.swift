@@ -34,15 +34,7 @@ struct ReadingLabeledContent<Content: View>: View {
     }
 
     var body: some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            LabeledContent(title) { content }
-        } else {
-            HStack {
-                Text(title)
-                Spacer()
-                content.foregroundStyle(.secondary).multilineTextAlignment(.trailing)
-            }
-        }
+        LabeledContent(title) { content }
     }
 }
 
@@ -64,16 +56,7 @@ struct ReadingTextField: View {
     }
 
     var body: some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            TextField(title, text: $text, axis: axis)
-        } else if axis == .vertical {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
-                TextEditor(text: $text).frame(minHeight: 80).accessibilityLabel(title)
-            }
-        } else {
-            TextField(title, text: $text)
-        }
+        TextField(title, text: $text, axis: axis)
     }
 }
 
@@ -299,12 +282,6 @@ extension View {
     }
 
     @ViewBuilder
-    func readingNumericTransition() -> some View {
-        if #available(iOS 16.0, *) { contentTransition(.numericText()) }
-        else { self }
-    }
-
-    @ViewBuilder
     func readingNavigationDestination<Destination: View>(
         isPresented: Binding<Bool>, @ViewBuilder destination: () -> Destination
     ) -> some View {
@@ -315,19 +292,8 @@ extension View {
         }
     }
 
-    @ViewBuilder
     func readingScrollContentBackgroundHidden() -> some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            scrollContentBackground(.hidden)
-        } else {
-            background(ReadingUIKitConfiguration { controller in
-                func clearTables(in view: UIView) {
-                    if let table = view as? UITableView { table.backgroundColor = .clear }
-                    for child in view.subviews { clearTables(in: child) }
-                }
-                if let parent = controller.parent { clearTables(in: parent.view) }
-            })
-        }
+        scrollContentBackground(.hidden)
     }
 
     @ViewBuilder

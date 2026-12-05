@@ -68,8 +68,7 @@ struct QRCodeImportView: View {
 
     @ViewBuilder
     private var cameraScanner: some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI,
-           DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
+        if DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
             QRScanner { accept($0) } onError: { scanError = $0 }
         } else {
             LegacyQRScanner { accept($0) } onError: { scanError = $0 }

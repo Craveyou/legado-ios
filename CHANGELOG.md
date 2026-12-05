@@ -4,6 +4,13 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.53（2026-12-06）· build 140
+
+- P3a 低风险 API 收敛（**零视觉改动**）：20 处 `.onChange(of:)` 单参闭包改为双参签名。
+- `ReadingLabeledContent` / `ReadingTextField` / `readingScrollContentBackgroundHidden` 直接走 iOS 26 原生实现，保留调用点不变。
+- 清理 15 处恒真 `#available` 分支：TabBar 15–17 兜底、旋转 KVC、TextKit 初始化、`ViewThatFits`、旋转符号、查找替换、iOS 26 键盘附件、扫码 legacy 条件等。
+- 删除 2 个零调用封装（`readingNumericTransition`、`readingListTopMargin`）。
+
 ## 0.2.52（2026-12-06）· build 139
 
 - CI：新增 SPM 依赖缓存（`$RUNNER_TEMP/SourcePackages`，key 只看 `Package.resolved` 与 `Package.swift`，不随版本号失效），降低公网解析抖动导致的偶发构建失败。

@@ -103,15 +103,6 @@ extension View {
     func readingSearchable(text: Binding<String>, isPresented: Binding<Bool>, prompt: String) -> some View {
         modifier(ReadingSearchModifier(text: text, isPresented: isPresented, prompt: prompt))
     }
-
-    @ViewBuilder
-    func readingListTopMargin(_ margin: CGFloat) -> some View {
-        if #available(iOS 17.0, *), !ReadingCompatibility.usesLegacyUI {
-            contentMargins(.top, margin, for: .scrollContent)
-        } else {
-            self
-        }
-    }
 }
 
 private struct ReadingSearchModifier: ViewModifier {
@@ -160,8 +151,8 @@ private struct ReadingSearchModifier: ViewModifier {
                     .background(ReadingTheme.canvas)
                 }
                 .onAppear { isFocused = isPresented }
-                .onChange(of: isPresented) { isFocused = $0 }
-                .onChange(of: isFocused) { isPresented = $0 }
+                .onChange(of: isPresented) { _, newValue in isFocused = newValue }
+                .onChange(of: isFocused) { _, newValue in isPresented = newValue }
         }
     }
 }

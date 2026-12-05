@@ -91,7 +91,7 @@ struct RootTabView: View {
         .transaction { transaction in
             if themeMode == "3" { transaction.animation = nil }
         }
-        .onChange(of: notices.notice?.id) { _ in
+        .onChange(of: notices.notice?.id) { _, _ in
             displayedNotice = notices.notice
         }
         .alert(item: $displayedNotice) { notice in

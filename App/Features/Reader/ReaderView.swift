@@ -257,10 +257,10 @@ struct ReaderView: View {
             await model.prepareContinuousReading(rules: model.usesReplaceRules ? replaceRules.rules : [])
         }
         .onAppear { updateIdleTimer() }
-        .onChange(of: keepScreenOn) { _ in
+        .onChange(of: keepScreenOn) { _, _ in
             updateIdleTimer()
         }
-        .onChange(of: adjacentReadiness) { _ in
+        .onChange(of: adjacentReadiness) { _, _ in
             if model.isContinuationWindowReady, isWaitingForNextChapter {
                 isWaitingForNextChapter = false
                 readerRenderRevision &+= 1
@@ -269,10 +269,10 @@ struct ReaderView: View {
                 advanceToPreparedPreviousChapter()
             }
         }
-        .onChange(of: isAutoReading) { _ in
+        .onChange(of: isAutoReading) { _, _ in
             updateIdleTimer()
         }
-        .onChange(of: scenePhase) { phase in
+        .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 if !followsSystemBrightness {
                     UIScreen.main.brightness = CGFloat(readerBrightness)
@@ -287,16 +287,16 @@ struct ReaderView: View {
                 activity.cancelReading(book)
             }
         }
-        .onChange(of: screenOrientation) { value in
+        .onChange(of: screenOrientation) { _, value in
             ReaderScreenOrientation.apply(value)
         }
-        .onChange(of: themeMode) { _ in
+        .onChange(of: themeMode) { _, _ in
             isAutoReading = false
             readerJumpPosition = nil
             currentPage = 1
             totalPages = 1
         }
-        .onChange(of: pageAnimation) { value in
+        .onChange(of: pageAnimation) { _, value in
             isAutoReading = false
             saveProgress(immediate: true)
             readerJumpPosition = readerPosition
@@ -840,12 +840,8 @@ struct ReaderView: View {
                 HStack {
                     let chapterCount = model.chapters.filter { !$0.isVolume }.count
                     let chapterNumber = model.chapters.prefix(model.currentIndex + 1).filter { !$0.isVolume }.count
-                    if #available(iOS 16.0, *) {
-                        ViewThatFits(in: .horizontal) {
-                            Text("第 \(chapterNumber) 章 / 共 \(chapterCount) 章").fixedSize()
-                            Text("\(chapterNumber) / \(chapterCount) 章").fixedSize()
-                        }
-                    } else {
+                    ViewThatFits(in: .horizontal) {
+                        Text("第 \(chapterNumber) 章 / 共 \(chapterCount) 章").fixedSize()
                         Text("\(chapterNumber) / \(chapterCount) 章").fixedSize()
                     }
                     Spacer(minLength: 8)
@@ -1490,9 +1486,7 @@ struct ReaderView: View {
                         Text("反向横屏").tag("5")
                     }
                     Toggle("阅读时不自动锁屏", isOn: $keepScreenOn)
-                    if #available(iOS 16.0, *) {
-                        Toggle("阅读时隐藏小横条", isOn: $hideHomeIndicator)
-                    }
+                    Toggle("阅读时隐藏小横条", isOn: $hideHomeIndicator)
                     Toggle("隐藏状态栏", isOn: $hideStatusBar)
                     Toggle("显示亮度调节", isOn: $showBrightness)
                     Button("跟随系统亮度", systemImage: "sun.max") {

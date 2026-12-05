@@ -261,7 +261,7 @@ struct FeiniuConnectionFormView: View {
                         Text("HTTPS（默认 5006）").tag("https")
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: webdavScheme) { newValue in
+                    .onChange(of: webdavScheme) { _, newValue in
                         // 只在端口还是默认值时跟着换，别把用户填的 12300 这类自定义端口冲掉
                         let isDefaultPort = webdavPort.isEmpty || webdavPort == "5005" || webdavPort == "5006"
                         if isDefaultPort {

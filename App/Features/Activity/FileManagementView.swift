@@ -119,8 +119,8 @@ struct FileManagementView: View {
         .disabled(model.isWorking)
         .overlay { if model.isWorking { ProgressView("正在处理文件…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
         .task { await model.reload(library) }
-        .onChange(of: library.books) { _ in Task { await model.reload(library) } }
-        .onChange(of: query) { _ in selection.removeAll() }
+        .onChange(of: library.books) { _, _ in Task { await model.reload(library) } }
+        .onChange(of: query) { _, _ in selection.removeAll() }
         .refreshable { await model.reload(library) }
     }
 

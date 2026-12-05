@@ -73,8 +73,8 @@ struct ReplaceRuleEditorView: View {
             .confirmationDialog("放弃未保存的修改？", isPresented: $showsDiscard, titleVisibility: .visible) {
                 Button("放弃修改", role: .destructive) { dismiss() }
             }
-            .onChange(of: rule) { _ in testResult = nil }
-            .onChange(of: testTitle + testContent + testBook + testSource) { _ in testResult = nil }
+            .onChange(of: rule) { _, _ in testResult = nil }
+            .onChange(of: testTitle + testContent + testBook + testSource) { _, _ in testResult = nil }
         }
         .interactiveDismissDisabled(rule != original || isSaving)
     }

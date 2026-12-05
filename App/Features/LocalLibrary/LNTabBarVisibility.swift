@@ -39,8 +39,6 @@ extension View {
 /// 现在改为：**保存每个子控制器原始底部安全区 → 隐藏时统一 = 原值 - 新高度，显示时原值还原**，
 /// 高度用不受 transform 影响的 `bounds.height`；旋转时按新高度重贴一次。
 enum LNTabBarController {
-    /// 隐藏时保存的各子控制器原始底部安全区（按控制器对象地址），恢复时原样还原
-    @MainActor private static var hiddenStates: [ObjectIdentifier: [ObjectIdentifier: CGFloat]] = [:]
     /// 旋转监听只注册一次
     @MainActor private static var orientationObserver: NSObjectProtocol?
     /// 最近一次期望的显隐状态（旋转/重试都以它为准，避免“想隐藏却恢复失败”的漂移）
@@ -55,7 +53,7 @@ enum LNTabBarController {
     }
 
     /// 视图切换瞬间（全屏控制器 dismiss、导航过渡中）可能找不到 tabBarController，
-    /// 找不到就短延迟重试——否则这次恢复丢失，hiddenStates 留脏，之后一旋转就会把
+    /// 找不到就短延迟重试——否则这次恢复丢失，之后一旋转就会把
     /// 列表页的 tab 栏也藏起来（表现为 tab 栏错位、点不动）。
     @MainActor
     private static func applyWithRetry(_ hidden: Bool, attempts: Int) {
@@ -91,57 +89,9 @@ enum LNTabBarController {
 
     @MainActor
     private static func apply(_ hidden: Bool, to controller: UITabBarController) {
-        let id = ObjectIdentifier(controller)
-
-        // iOS 18+：直接用官方 API。iOS 26 的「浮动胶囊 tab 栏」(Liquid Glass) 也只有它能正确
-        // 隐藏并同步安全区。⚠️ 千万不要再对 tabBar 做 transform 平移：
-        // 浮动胶囊被平移后视觉上移，但命中区域与系统布局不同步 —— 这就是
-        // 「tab 栏上移 + 点击穿透到下方章节」的根因（b60 修复）。
-        if #available(iOS 18.0, *) {
-            controller.setTabBarHidden(hidden, animated: false)
-            hiddenStates.removeValue(forKey: id)
-            return
-        }
-
-        // iOS 15–17：老式全宽 tab 栏，isHidden + 安全区补偿（幂等赋值），同样不做 transform。
-        // 高度用 bounds.height（不受 transform 影响），布局未完成取到 0 时用 49 兜底。
-        let measured = controller.tabBar.bounds.height
-        let height = measured > 0 ? measured : 49
-
-        if hidden {
-            // 只在第一次隐藏时保存原始安全区，避免重复调用覆盖原值
-            if hiddenStates[id] == nil {
-                var saved: [ObjectIdentifier: CGFloat] = [:]
-                for child in controller.viewControllers ?? [] {
-                    saved[ObjectIdentifier(child)] = child.additionalSafeAreaInsets.bottom
-                }
-                hiddenStates[id] = saved
-            }
-            let saved = hiddenStates[id] ?? [:]
-            UIView.performWithoutAnimation {
-                controller.tabBar.isHidden = true
-                controller.tabBar.transform = .identity
-                for child in controller.viewControllers ?? [] {
-                    // 幂等赋值（不是累加）：旋转/重复调用都不会漂移
-                    child.additionalSafeAreaInsets.bottom =
-                        (saved[ObjectIdentifier(child)] ?? 0) - height
-                }
-                controller.view.setNeedsLayout()
-                controller.view.layoutIfNeeded()
-            }
-        } else {
-            let saved = hiddenStates.removeValue(forKey: id) ?? [:]
-            UIView.performWithoutAnimation {
-                controller.tabBar.isHidden = false
-                controller.tabBar.transform = .identity
-                for child in controller.viewControllers ?? [] {
-                    // 原值还原（可能是 0，也可能被其它页面设置过）
-                    child.additionalSafeAreaInsets.bottom = saved[ObjectIdentifier(child)] ?? 0
-                }
-                controller.view.setNeedsLayout()
-                controller.view.layoutIfNeeded()
-            }
-        }
+        // iOS 18+ 官方 API；iOS 26 的浮动胶囊 tab 栏也只有它能正确隐藏并同步安全区。
+        // ⚠️ 不要对 tabBar 做 transform 平移：浮动胶囊会视觉上移但命中区与系统布局不同步（b60）。
+        controller.setTabBarHidden(hidden, animated: false)
     }
 
     @MainActor

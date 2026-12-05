@@ -265,7 +265,7 @@ struct LNBrowserView: View {
             }
         }
         // 页面导航后同步地址栏；用户正在编辑时不打断输入
-        .onChange(of: model.currentURLString) { newValue in
+        .onChange(of: model.currentURLString) { _, newValue in
             guard !addressFocused else { return }
             addressText = newValue
         }

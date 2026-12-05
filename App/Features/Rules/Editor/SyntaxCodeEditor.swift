@@ -43,18 +43,13 @@ struct SyntaxCodeEditor: UIViewRepresentable {
         view.keyboardDismissMode = .interactive
         view.alwaysBounceVertical = true
         view.accessibilityIdentifier = "syntaxCodeEditor"
-        if #available(iOS 16.0, *) { view.isFindInteractionEnabled = true }
+        view.isFindInteractionEnabled = true
         let bar = UIToolbar()
         bar.tintColor = UIColor(ReadingTheme.accent)
         bar.sizeToFit()
-        let coordinator = context.coordinator
         let findAction = UIAction(title: "", subtitle: nil) { [weak view] _ in
             guard let view else { return }
-            if #available(iOS 16.0, *) {
-                view.findInteraction?.presentFindNavigator(showingReplace: true)
-            } else {
-                coordinator.presentFindAndReplace(in: view)
-            }
+            view.findInteraction?.presentFindNavigator(showingReplace: true)
         }
         let undoAction = UIAction(title: "", subtitle: nil) { [weak view] _ in view?.undoManager?.undo() }
         let redoAction = UIAction(title: "", subtitle: nil) { [weak view] _ in view?.undoManager?.redo() }
@@ -72,11 +67,7 @@ struct SyntaxCodeEditor: UIViewRepresentable {
         items.append(UIBarButtonItem(title: "完成", primaryAction: doneAction))
         bar.items = items
         bar.items?.last?.accessibilityIdentifier = "syntaxCodeEditor.done"
-        if #available(iOS 26.0, *) {
-            view.inputAccessoryView = CodeInputAccessory(items: bar.items ?? [])
-        } else {
-            view.inputAccessoryView = bar
-        }
+        view.inputAccessoryView = CodeInputAccessory(items: bar.items ?? [])
         view.text = text
         context.coordinator.highlight(view)
         return view
