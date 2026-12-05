@@ -260,7 +260,7 @@ struct LNRecordDestination: View {
             } else if let book = restoredBook, let chapter = restoredChapter {
                 LNReaderView(book: book, chapter: chapter, source: source, chapters: chapters)
             } else if let errorMessage {
-                ReadingUnavailableView("无法继续上次阅读",
+                ContentUnavailableView("无法继续上次阅读",
                                        systemImage: "bookmark.slash",
                                        description: Text(errorMessage))
             } else {

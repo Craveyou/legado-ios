@@ -63,7 +63,7 @@ struct LNReaderView: View {
             if let content {
                 readerBody(content)
             } else if let errorMessage {
-                ReadingUnavailableView("读取失败", systemImage: "exclamationmark.triangle",
+                ContentUnavailableView("读取失败", systemImage: "exclamationmark.triangle",
                                        description: Text(errorMessage))
             } else {
                 ProgressView("正在读取…")
@@ -114,7 +114,7 @@ struct LNReaderView: View {
         if let pdfPath = content.pdfPath {
             LNPDFView(path: pdfPath, source: source)
         } else if content.isEmpty {
-            ReadingUnavailableView("这一章没有可显示的内容", systemImage: "doc.questionmark",
+            ContentUnavailableView("这一章没有可显示的内容", systemImage: "doc.questionmark",
                                    description: Text("检查目录里是否有正文 txt / 图片 / 音视频。"))
         } else {
             ScrollViewReader { proxy in

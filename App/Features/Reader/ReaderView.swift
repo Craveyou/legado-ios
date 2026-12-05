@@ -1629,9 +1629,9 @@ struct ReaderView: View {
         ReadingNavigationStack {
             Group {
                 if contentSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ReadingUnavailableView("搜索正文", systemImage: "magnifyingglass", description: Text("输入本章正文关键字"))
+                    ContentUnavailableView("搜索正文", systemImage: "magnifyingglass", description: Text("输入本章正文关键字"))
                 } else if contentSearchResults.isEmpty {
-                    ReadingUnavailableView.search(text: contentSearchQuery)
+                    ContentUnavailableView.search(text: contentSearchQuery)
                 } else {
                     List(contentSearchResults) { paragraph in
                         Button {
@@ -1679,7 +1679,7 @@ struct ReaderView: View {
             Group {
                 let bookmarks = activity.bookmarks(for: book)
                 if bookmarks.isEmpty {
-                    ReadingUnavailableView(
+                    ContentUnavailableView(
                         "本书还没有书签",
                         systemImage: "bookmark",
                         description: Text("阅读时点击顶部书签按钮即可记录当前位置。")

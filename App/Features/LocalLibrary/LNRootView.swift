@@ -211,11 +211,11 @@ struct LNMovieListView: View {
             if loading && movies.isEmpty {
                 posterSkeleton
             } else if let errorMessage, movies.isEmpty {
-                ReadingUnavailableView("无法读取电影目录",
+                ContentUnavailableView("无法读取电影目录",
                                        systemImage: "film",
                                        description: Text(errorMessage))
             } else if movies.isEmpty {
-                ReadingUnavailableView("还没有电影",
+                ContentUnavailableView("还没有电影",
                                        systemImage: "film",
                                        description: Text(LNCategory.movie.hint))
             } else {
@@ -639,7 +639,7 @@ struct LNBookListView: View {
     var body: some View {
         Group {
             if books.isEmpty {
-                ReadingUnavailableView("还没有\(category.label)",
+                ContentUnavailableView("还没有\(category.label)",
                                        systemImage: category.symbol,
                                        description: Text(category.hint))
             } else {

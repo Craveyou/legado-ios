@@ -94,7 +94,7 @@ struct TxtTocRuleManagementView: View {
     var body: some View {
         List {
             if model.rules.isEmpty {
-                ReadingUnavailableView("没有TXT目录规则", systemImage: "list.bullet.rectangle")
+                ContentUnavailableView("没有TXT目录规则", systemImage: "list.bullet.rectangle")
             }
             ForEach(model.rules) { rule in
                 Button { editing = rule } label: {

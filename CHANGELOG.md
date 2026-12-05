@@ -4,6 +4,13 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.54（2026-12-06）· build 141
+
+- **API 升级 P3b**：26 处空状态 `ReadingUnavailableView` 全部换成原生 `ContentUnavailableView`（含 2 处 `.search(text:)`）。封装本身在 iOS 17+ 就已委托给原生实现，因此**视觉零变化**，纯代码收敛。
+- **删除死代码**：`ReadingUnavailableView` + `ReadingUnavailableLabelStyle`、`readingSearchable` + `ReadingSearchModifier`（0 调用，各页面直接用 `.searchable(text:)`）、`readingNavigationBarBackground`（0 调用）。
+- **门禁更新**：`Tools/check_localmerge.py` 退役 iOS 17 API 黑名单（部署目标已是 26，该名单会误报正确代码），改为校验 **pbxproj 与 CI workflow 的部署目标必须一致**——这正是“只改 pbxproj 被命令行覆盖”那个坑的自动兜底。
+- `Compatibility.swift` 440 → **424 行**、`DesignSystem.swift` 507 → **374 行**；`#available` 12 → **8 处**（剩余均为 P4/P5 的导航、TabBar、分享、detent）。
+
 ## 0.2.53（2026-12-06）· build 140
 
 - P3a 低风险 API 收敛（**零视觉改动**）：20 处 `.onChange(of:)` 单参闭包改为双参签名。

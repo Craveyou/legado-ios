@@ -25,7 +25,7 @@ struct QRCodeImportView: View {
                                 .padding(10).background(.ultraThinMaterial, in: Capsule()).padding()
                         }
                 } else {
-                    ReadingUnavailableView("相机扫描暂不可用", systemImage: "qrcode.viewfinder",
+                    ContentUnavailableView("相机扫描暂不可用", systemImage: "qrcode.viewfinder",
                         description: Text(scanError ?? cameraMessage))
                     if AVCaptureDevice.authorizationStatus(for: .video) == .denied {
                         Link("打开系统设置", destination: URL(string: UIApplication.openSettingsURLString)!)

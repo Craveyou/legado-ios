@@ -559,7 +559,7 @@ private struct BookGroupManagerView: View {
             }
             .overlay {
                 if customGroups.isEmpty {
-                    ReadingUnavailableView("没有自定义分组", systemImage: "rectangle.3.group", description: Text("点右上角加号新建分组。"))
+                    ContentUnavailableView("没有自定义分组", systemImage: "rectangle.3.group", description: Text("点右上角加号新建分组。"))
                 }
             }
             .navigationTitle("书架分组")
@@ -621,7 +621,7 @@ private struct BookGroupSelectView: View {
             }
             .overlay {
                 if customGroups.isEmpty {
-                    ReadingUnavailableView("没有自定义分组", systemImage: "rectangle.3.group")
+                    ContentUnavailableView("没有自定义分组", systemImage: "rectangle.3.group")
                 }
             }
             .navigationTitle("移至分组")
@@ -767,7 +767,7 @@ struct BookshelfReadView: View {
             } else if model.isLoading {
                 ProgressView("正在打开…")
             } else if let errorMessage = model.errorMessage {
-                ReadingUnavailableView("无法打开书籍", systemImage: "book.closed", description: Text(errorMessage))
+                ContentUnavailableView("无法打开书籍", systemImage: "book.closed", description: Text(errorMessage))
             } else {
                 ProgressView("正在打开…")
             }
@@ -1205,7 +1205,7 @@ private struct AllBookmarksView: View {
     var body: some View {
         List {
             if activity.bookmarks.isEmpty {
-                ReadingUnavailableView(
+                ContentUnavailableView(
                     "暂无书签",
                     systemImage: "bookmark.slash",
                     description: Text("阅读时可从菜单或点击区域添加书签。")
@@ -1379,7 +1379,7 @@ private struct BookmarkReaderDestination: View {
             } else if isLoading {
                 ProgressView("正在恢复书签位置…")
             } else {
-                ReadingUnavailableView(
+                ContentUnavailableView(
                     "无法打开书签",
                     systemImage: "bookmark.slash",
                     description: Text(errorMessage ?? "当前目录中找不到书签对应章节。")

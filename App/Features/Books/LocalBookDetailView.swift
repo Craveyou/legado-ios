@@ -70,7 +70,7 @@ struct LocalBookDetailView: View {
                         if model.isLoading {
                             HStack { Spacer(); ProgressView("正在识别章节…"); Spacer() }.padding(.vertical, 28)
                         } else if let error = model.errorMessage {
-                            ReadingUnavailableView("无法读取本地书", systemImage: "doc.badge.ellipsis", description: Text(error))
+                            ContentUnavailableView("无法读取本地书", systemImage: "doc.badge.ellipsis", description: Text(error))
                         } else {
                             ForEach(model.chapters.prefix(8)) { chapter in
                                 Divider()

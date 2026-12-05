@@ -62,7 +62,7 @@ struct LNPDFView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 if didFail {
-                    ReadingUnavailableView("无法打开这个 PDF", systemImage: "doc.questionmark",
+                    ContentUnavailableView("无法打开这个 PDF", systemImage: "doc.questionmark",
                                            description: Text((path as NSString).lastPathComponent))
                         .padding(.top, 40)
                 } else if pageCount == 0 {

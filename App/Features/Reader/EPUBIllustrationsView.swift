@@ -16,9 +16,9 @@ struct EPUBIllustrationsView: View {
                     if isLoading {
                         ProgressView("正在读取插图…").padding()
                     } else if let errorMessage {
-                        ReadingUnavailableView("无法读取插图", systemImage: "photo", description: Text(errorMessage))
+                        ContentUnavailableView("无法读取插图", systemImage: "photo", description: Text(errorMessage))
                     } else if images.isEmpty {
-                        ReadingUnavailableView("本章没有插图", systemImage: "photo", description: Text(chapter.title))
+                        ContentUnavailableView("本章没有插图", systemImage: "photo", description: Text(chapter.title))
                     } else {
                         ForEach(images) { image in
                             VStack(spacing: 8) {

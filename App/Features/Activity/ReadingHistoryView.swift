@@ -29,7 +29,7 @@ struct ReadingHistoryView: View {
                         ReadingLabeledContent("读过", value: "\(activity.summaries.count) 本")
                     }
                     if displayedRecords.isEmpty {
-                        ReadingUnavailableView.search(text: searchText)
+                        ContentUnavailableView.search(text: searchText)
                     } else {
                         ForEach(displayedRecords) { record in
                             NavigationLink {
@@ -103,7 +103,7 @@ struct ReadingHistoryView: View {
         if let book = books.books.first(where: { $0.name == record.bookName }) {
             BookshelfReadView(book: book)
         } else {
-            ReadingUnavailableView("书籍已不在书架",
+            ContentUnavailableView("书籍已不在书架",
                                    systemImage: "book.closed",
                                    description: Text("《\(record.bookName)》可能已被移除，无法继续阅读。"))
         }

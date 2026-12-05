@@ -438,7 +438,7 @@ private struct NASDirectoryPicker: View {
                 .background(ReadingTheme.groupedCanvas)
 
                 if let errorMessage {
-                    ReadingUnavailableView("读取失败",
+                    ContentUnavailableView("读取失败",
                                            systemImage: "folder.badge.questionmark",
                                            description: Text(errorMessage))
                     Button("重试") { Task { await load() } }
