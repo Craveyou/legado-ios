@@ -86,7 +86,7 @@ struct RootTabView: View {
                 .tabItem { Label("我的", systemImage: "person").environment(\.symbolVariants, .none) }
                 .tag(Tab.my)
         }
-        .readingTabBarBackground()
+        .toolbarBackground(ReadingTheme.canvas, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
         .preferredColorScheme(themeMode == "2" ? .dark : (themeMode == "1" || themeMode == "3" ? .light : nil))
         .transaction { transaction in
             if themeMode == "3" { transaction.animation = nil }
@@ -1453,13 +1453,13 @@ private struct ReadingPreferencesView: View {
     var body: some View {
         Form {
             Section("排版") {
-                ReadingLabeledContent("字号", value: String(format: "%.0f", fontSize))
+                LabeledContent("字号", value: String(format: "%.0f", fontSize))
                 Slider(value: $fontSize, in: 5...50, step: 1)
-                ReadingLabeledContent("字间距", value: String(format: "%.2f", letterSpacing))
+                LabeledContent("字间距", value: String(format: "%.2f", letterSpacing))
                 Slider(value: $letterSpacing, in: -0.5...0.5, step: 0.01)
-                ReadingLabeledContent("行间距", value: String(format: "%.0f", lineSpacing))
+                LabeledContent("行间距", value: String(format: "%.0f", lineSpacing))
                 Slider(value: $lineSpacing, in: 0...50, step: 1)
-                ReadingLabeledContent("段距", value: String(format: "%.1f", paragraphSpacing))
+                LabeledContent("段距", value: String(format: "%.1f", paragraphSpacing))
                 Slider(value: $paragraphSpacing, in: 0...50, step: 1)
                 Picker("字重", selection: $fontWeight) {
                     Text("正常").tag(0)
@@ -1485,11 +1485,11 @@ private struct ReadingPreferencesView: View {
                     Text("居中").tag(1)
                     Text("隐藏").tag(2)
                 }
-                ReadingLabeledContent("字号增量", value: String(format: "%+.0f", titleSize))
+                LabeledContent("字号增量", value: String(format: "%+.0f", titleSize))
                 Slider(value: $titleSize, in: -10...30, step: 1)
-                ReadingLabeledContent("上间距", value: String(Int(titleTopSpacing)))
+                LabeledContent("上间距", value: String(Int(titleTopSpacing)))
                 Slider(value: $titleTopSpacing, in: 0...100, step: 1)
-                ReadingLabeledContent("下间距", value: String(Int(titleBottomSpacing)))
+                LabeledContent("下间距", value: String(Int(titleBottomSpacing)))
                 Slider(value: $titleBottomSpacing, in: 0...100, step: 1)
             }
             Section("翻页") {
@@ -1541,7 +1541,7 @@ private struct ReadingPreferencesView: View {
 
     private func paddingSlider(_ title: String, value: Binding<Double>) -> some View {
         VStack {
-            ReadingLabeledContent(title, value: String(Int(value.wrappedValue)))
+            LabeledContent(title, value: String(Int(value.wrappedValue)))
             Slider(value: value, in: 0...100, step: 1)
         }
     }

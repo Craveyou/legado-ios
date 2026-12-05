@@ -2,42 +2,6 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 
-struct ReadingLabeledContent<Content: View>: View {
-    let title: String
-    @ViewBuilder var content: Content
-
-    init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        LabeledContent(title) { content }
-    }
-}
-
-extension ReadingLabeledContent where Content == Text {
-    init(_ title: String, value: String) {
-        self.init(title) { Text(value) }
-    }
-}
-
-struct ReadingTextField: View {
-    let title: String
-    @Binding var text: String
-    var axis: Axis
-
-    init(_ title: String, text: Binding<String>, axis: Axis) {
-        self.title = title
-        _text = text
-        self.axis = axis
-    }
-
-    var body: some View {
-        TextField(title, text: $text, axis: axis)
-    }
-}
-
 struct ReadingShareLink<Label: View>: View {
     private let items: [Any]
     private let label: Label
@@ -240,8 +204,6 @@ private struct ReadingLocalBookFilePicker: UIViewControllerRepresentable {
     }
 }
 
-enum ReadingSheetDetent { case medium, large }
-
 extension View {
     func readingLocalBookFileImporter(
         isPresented: Binding<Bool>,
@@ -257,33 +219,5 @@ extension View {
         onError: @escaping (Error) -> Void
     ) -> some View {
         modifier(ReadingPhotoPickerModifier(isPresented: isPresented, onData: onData, onError: onError))
-    }
-
-    func readingScrollContentBackgroundHidden() -> some View {
-        scrollContentBackground(.hidden)
-    }
-
-    func readingScrollDismissesKeyboard() -> some View {
-        scrollDismissesKeyboard(.immediately)
-    }
-
-    func readingTabBarBackground() -> some View {
-        toolbarBackground(ReadingTheme.canvas, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
-    }
-
-    func readingTabBarHidden() -> some View {
-        toolbar(.hidden, for: .tabBar)
-    }
-
-    func readingHomeIndicatorHidden(_ hidden: Bool) -> some View {
-        persistentSystemOverlays(hidden ? .hidden : .automatic)
-    }
-
-    func readingPresentationDetents(_ detents: [ReadingSheetDetent]) -> some View {
-        presentationDetents(Set(detents.map { $0 == .medium ? PresentationDetent.medium : .large }))
-    }
-
-    func readingPresentationDragIndicator() -> some View {
-        presentationDragIndicator(.visible)
     }
 }

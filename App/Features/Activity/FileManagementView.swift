@@ -179,8 +179,8 @@ struct FileManagementView: View {
 
     @ViewBuilder private var localFilesSection: some View {
         Section {
-            ReadingLabeledContent("本地文件", value: "\(model.files.count) 个")
-            ReadingLabeledContent("占用空间", value: ByteCountFormatter.string(fromByteCount: model.files.reduce(0) { $0 + $1.bytes }, countStyle: .file))
+            LabeledContent("本地文件", value: "\(model.files.count) 个")
+            LabeledContent("占用空间", value: ByteCountFormatter.string(fromByteCount: model.files.reduce(0) { $0 + $1.bytes }, countStyle: .file))
         }
         Section("文件") {
             if displayedFiles.isEmpty {

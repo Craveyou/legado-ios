@@ -25,7 +25,7 @@ struct ReplaceRuleManagementView: View {
                 Button("新建规则", systemImage: "plus") { edit(library.newRule()) }
             } else {
                 Section {
-                    ReadingLabeledContent("已启用", value: "\(library.rules.filter(\.isEnabled).count) / \(library.rules.count)")
+                    LabeledContent("已启用", value: "\(library.rules.filter(\.isEnabled).count) / \(library.rules.count)")
                     Picker("分组", selection: $group) {
                         Text("全部").tag(String?.none)
                         ForEach(Array(Set(library.rules.compactMap(\.group))).sorted(), id: \.self) { Text($0).tag(String?.some($0)) }

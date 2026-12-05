@@ -25,8 +25,8 @@ struct ReadingHistoryView: View {
             } else {
                 List {
                     Section {
-                        ReadingLabeledContent("累计阅读", value: duration(activity.summaries.reduce(0) { $0 + $1.readTime }))
-                        ReadingLabeledContent("读过", value: "\(activity.summaries.count) 本")
+                        LabeledContent("累计阅读", value: duration(activity.summaries.reduce(0) { $0 + $1.readTime }))
+                        LabeledContent("读过", value: "\(activity.summaries.count) 本")
                     }
                     if displayedRecords.isEmpty {
                         ContentUnavailableView.search(text: searchText)
@@ -56,7 +56,7 @@ struct ReadingHistoryView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
-                .readingScrollContentBackgroundHidden()
+                .scrollContentBackground(.hidden)
             }
         }
         .navigationTitle("阅读记录")

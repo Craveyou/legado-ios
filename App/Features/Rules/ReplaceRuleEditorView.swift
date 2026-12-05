@@ -101,8 +101,8 @@ struct ReplaceRuleEditorView: View {
             Section("作用范围") {
                 Toggle("章节标题", isOn: $rule.scopeTitle)
                 Toggle("正文", isOn: $rule.scopeContent)
-                ReadingTextField("限定书名或来源（留空为全部）", text: optional(\.scope), axis: .vertical)
-                ReadingTextField("排除书名或来源", text: optional(\.excludeScope), axis: .vertical)
+                TextField("限定书名或来源（留空为全部）", text: optional(\.scope), axis: .vertical)
+                TextField("排除书名或来源", text: optional(\.excludeScope), axis: .vertical)
             }
             Section("执行设置") {
                 HStack {
@@ -141,7 +141,7 @@ struct ReplaceRuleEditorView: View {
                 Section("测试结果 · \(result.elapsedMilliseconds.formatted(.number.precision(.fractionLength(1)))) ms") {
                     Label(result.report.effectiveRuleIDs.isEmpty ? "未改变文本（请检查匹配、启用状态及作用范围）" : "规则已生效",
                           systemImage: result.report.effectiveRuleIDs.isEmpty ? "info.circle" : "checkmark.circle")
-                    ReadingLabeledContent("标题", value: result.report.title)
+                    LabeledContent("标题", value: result.report.title)
                     Text(result.report.content.isEmpty ? "（正文为空）" : result.report.content)
                         .font(.body.monospaced()).textSelection(.enabled)
                 }

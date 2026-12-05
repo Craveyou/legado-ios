@@ -184,9 +184,9 @@ private struct TxtTocRuleEditView: View {
         NavigationStack {
             Form {
                 TextField("名称", text: $value.name)
-                ReadingTextField("目录正则", text: $value.rule, axis: .vertical)
+                TextField("目录正则", text: $value.rule, axis: .vertical)
                     .font(.body.monospaced()).textInputAutocapitalization(.never).disableAutocorrection(true)
-                ReadingTextField("标题处理JavaScript（可选）", text: Binding(
+                TextField("标题处理JavaScript（可选）", text: Binding(
                     get: { value.replacement }, set: { value.replacement = $0 }
                 ), axis: .vertical).font(.body.monospaced())
                 Toggle("启用", isOn: $value.enable)

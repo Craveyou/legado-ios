@@ -4,6 +4,12 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.57（2026-12-06）· build 144
+
+- **API 升级 P6**：清除最后一批语义化薄封装 —— 20 处 `ReadingLabeledContent` → 原生 `LabeledContent`、5 处 `ReadingTextField` → `TextField(_:text:axis:)`、12 处单行 helper（`readingScrollContentBackgroundHidden` / `readingScrollDismissesKeyboard` / `readingTabBarBackground` / `readingTabBarHidden` / `readingHomeIndicatorHidden` / `readingPresentationDetents` / `readingPresentationDragIndicator`）→ 直接写原生修饰符，并删除 `ReadingSheetDetent` 枚举。
+- 封装内部本就逐字转发原生实现，故**行为与视觉零变化**；`Compatibility.swift` **474 → 223 行**（只剩 `ShareLink` / `PHPicker` / `UIDocumentPicker` 三个 UIKit 桥，它们不会被 SwiftUI 原生组件等价替代）。
+- **本轮 iOS 26 迁移收尾**：App/Sources 内 `#available` 为 **0**，兼容层仅剩合法 UIKit 桥；`ReadingCompatibility`、`ReadingNavigationStack`、`ReadingUnavailableView`、`ReadingLabeledContent`、`ReadingTextField`、`ReadingSheetDetent` 全部退役。
+
 ## 0.2.56（2026-12-06）· build 143
 
 - **API 升级 P5**：36 处 `ReadingNavigationStack` 全部换成原生 `NavigationStack`，2 处 `readingNavigationDestination` 换成 `navigationDestination(isPresented:destination:)`。封装在 iOS 16+ 本就委托给原生实现，故运行时行为一致。

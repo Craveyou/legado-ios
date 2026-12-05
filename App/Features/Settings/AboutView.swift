@@ -27,9 +27,9 @@ struct AboutView: View {
                     Text("支持 TXT / EPUB 的 iOS 阅读应用")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity).padding(.vertical, 16)
-                ReadingLabeledContent("版本", value: version)
-                ReadingLabeledContent("构建", value: build)
-                ReadingLabeledContent("系统", value: "iOS \(UIDevice.current.systemVersion)")
+                LabeledContent("版本", value: version)
+                LabeledContent("构建", value: build)
+                LabeledContent("系统", value: "iOS \(UIDevice.current.systemVersion)")
                 ReadingShareLink(item: diagnosticSummary) { Label("分享版本信息", systemImage: "square.and.arrow.up") }
             }
             Section {
@@ -42,8 +42,8 @@ struct AboutView: View {
                 ReadingShareLink(item: AppIdentity.projectURL) {
                     Label("分享项目地址", systemImage: "square.and.arrow.up")
                 }
-                ReadingLabeledContent("许可证", value: "GPL-3.0")
-                ReadingLabeledContent("安装方式", value: "IPA 自行签名")
+                LabeledContent("许可证", value: "GPL-3.0")
+                LabeledContent("安装方式", value: "IPA 自行签名")
             } header: {
                 Text("项目与开发者")
             } footer: {
@@ -90,6 +90,6 @@ private struct OpenSourceLicensesView: View {
                     .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding()
             }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        } label: { ReadingLabeledContent(title, value: detail) }
+        } label: { LabeledContent(title, value: detail) }
     }
 }

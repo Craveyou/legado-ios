@@ -103,7 +103,7 @@ struct NetworkSettingsView: View {
     var body: some View {
         Form {
             Section {
-                ReadingTextField("留空使用默认浏览器 UA", text: $settings.userAgent, axis: .vertical)
+                TextField("留空使用默认浏览器 UA", text: $settings.userAgent, axis: .vertical)
                     .textInputAutocapitalization(.never).disableAutocorrection(true)
                     .accessibilityLabel("User-Agent")
             } header: { Text("默认 User-Agent") } footer: {

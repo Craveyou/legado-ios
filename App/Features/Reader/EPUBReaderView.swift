@@ -202,7 +202,7 @@ struct EPUBReaderView: View {
         }
         .background(Color(uiColor: .systemBackground))
         .navigationBarHidden(true)
-        .readingTabBarHidden()
+        .toolbar(.hidden, for: .tabBar)
         .task {
             model.onLocationChanged = { locator, chapter in
                 guard !showsTextReader else { return }

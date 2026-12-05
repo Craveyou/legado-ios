@@ -153,14 +153,14 @@ struct ReaderView: View {
     private var textReaderBody: some View {
         readerCanvas
         .preferredColorScheme(resolvedStyle.id == "night" ? .dark : .light)
-        .readingTabBarHidden()
+        .toolbar(.hidden, for: .tabBar)
         .navigationBarBackButtonHidden(true)
         .background {
             ReaderInteractivePopEnabler()
                 .frame(width: 0, height: 0)
         }
         .statusBarHidden(hideStatusBar)
-        .readingHomeIndicatorHidden(hideHomeIndicator)
+        .persistentSystemOverlays(hideHomeIndicator ? .hidden : .automatic)
         .overlay(alignment: .top) {
             if showsReaderMenu {
                 readerTopChrome
@@ -1026,7 +1026,7 @@ struct ReaderView: View {
                 }
             }
         }
-        .readingPresentationDetents([.medium])
+        .presentationDetents([.medium])
     }
 
 
@@ -1304,8 +1304,8 @@ struct ReaderView: View {
                 fontError = error.localizedDescription
             }
         }
-        .readingPresentationDetents([.medium])
-        .readingPresentationDragIndicator()
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 
     private static let pageAnimationChoices: [(value: Int, title: String, icon: String)] = [
@@ -1519,7 +1519,7 @@ struct ReaderView: View {
                 }
             }
         }
-        .readingPresentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large])
     }
 
 
@@ -1610,8 +1610,8 @@ struct ReaderView: View {
                 }
             }
         }
-        .readingPresentationDetents([.medium, .large])
-        .readingPresentationDragIndicator()
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
     private var tocReadableChapterCount: Int {

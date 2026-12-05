@@ -354,7 +354,7 @@ struct ReadingIllustratedEmptyState<Actions: View>: View {
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: geometry.size.height)
             }
-            .readingScrollDismissesKeyboard()
+            .scrollDismissesKeyboard(.immediately)
         }
     }
 }
