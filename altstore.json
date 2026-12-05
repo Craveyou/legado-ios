@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.55",
+          "buildVersion": "142",
+          "date": "2026-12-05",
+          "localizedDescription": "b142：P4 —— 6 个中低风险封装直连原生（键盘收起/tabBar 背景与隐藏/home indicator/sheet detent/拖拽指示器），删除两个失效 UIKit 桥；行为与视觉零变化。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b142/Legado-xiaohuanxiong-ios26-b142-unsigned.ipa",
+          "size": 25388589,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.54",
           "buildVersion": "141",
           "date": "2026-12-05",
