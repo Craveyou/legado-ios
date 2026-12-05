@@ -120,6 +120,16 @@ jobs:
       # 「列出 scheme」诊断步骤已移除：它每次固定耗 30 秒且只在编译失败时才有价值，
       # 需要排查时用 Actions 页面手动跑一次即可，不为每次构建付这笔成本。
 
+      # SPM 依赖缓存：KSPlayer / SwiftSoup / Kanna 等首次解析后复用，
+      # 降低 GitHub 公网抖动导致的偶发解析失败；key 只看依赖声明，不随版本号变化。
+      - name: 恢复 SPM 依赖缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('**/Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
       - name: 编译未签名 archive
         run: |
           set -euo pipefail
@@ -135,6 +145,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -sdk iphoneos \
             -archivePath "$RUNNER_TEMP/app.xcarchive" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
@@ -144,6 +155,34 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             IPHONEOS_DEPLOYMENT_TARGET=26.0 \
             clean archive
+
+      # 把本次真实解析出的依赖固化下来，用于后续提交 Package.resolved。
+      - name: 导出解析后的 Package.resolved
+        if: always()
+        run: |
+          set -euo pipefail
+          P="Legado.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+          if [ -f "$P" ]; then
+            echo "----- Package.resolved（工作区） -----"
+            cat "$P"
+            cp "$P" "$GITHUB_WORKSPACE/Package.resolved.generated"
+          else
+            echo "::warning::工作区 Package.resolved 未更新"
+          fi
+          W="$RUNNER_TEMP/SourcePackages/workspace-state.json"
+          if [ -f "$W" ]; then
+            echo "----- workspace-state.json（前 200 行） -----"
+            head -200 "$W" || true
+          fi
+
+      - name: 上传 Package.resolved（依赖锁定用）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Package.resolved
+          path: Package.resolved.generated
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: 打包未签名 ipa
         run: |
