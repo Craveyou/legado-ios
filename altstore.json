@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.51",
+          "buildVersion": "138",
+          "date": "2026-12-06",
+          "localizedDescription": "b138：部署目标 iOS 15.0 → 26.0（零 API 改动，先拿 26 基线）；CI 新增 SwiftPM 单测与兼容性静态检查（首轮观察态）。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b138/Legado-xiaohuanxiong-ios26-b138-unsigned.ipa",
+          "size": 25401335,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.50",
           "buildVersion": "137",
           "date": "2026-12-03",
