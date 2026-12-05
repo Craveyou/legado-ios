@@ -74,7 +74,7 @@ jobs:
         continue-on-error: true
         run: swift test --disable-sandbox
 
-      - name: 兼容性静态检查（pbxproj 登记 + iOS 17 API 黑名单）
+      - name: 静态检查（pbxproj 登记 + 部署目标一致性）
         continue-on-error: true
         run: python3 Tools/check_localmerge.py
 
