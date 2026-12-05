@@ -4,6 +4,12 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.55（2026-12-06）· build 142
+
+- **API 升级 P4**：6 个中低风险封装去掉 iOS 15/16 回退分支，直连原生 API —— `scrollDismissesKeyboard(.immediately)`、`toolbarBackground(_:for:.tabBar)`、`toolbar(.hidden, for:.tabBar)`、`persistentSystemOverlays(_:)`、`presentationDetents(_:)`、`presentationDragIndicator(.visible)`。这些在 26 上本来就已走原生分支，因此**行为与视觉零变化**。
+- **删除两个失效的 UIKit 桥**：`ReadingUIKitConfiguration`（`UIViewControllerRepresentable`，用于改 UINavigationBar/UISheet 外观）与 `ReadingHiddenTabBar`（靠 `viewWillAppear` 手动藏 tabBar）——随回退分支移除后已无任何引用。
+- `Compatibility.swift` 424 → **322 行**；`#available` 8 → **2 处**，只剩 `ReadingNavigationStack` 与 `readingNavigationDestination`（P5 高风险导航迁移）。
+
 ## 0.2.54（2026-12-06）· build 141
 
 - **API 升级 P3b**：26 处空状态 `ReadingUnavailableView` 全部换成原生 `ContentUnavailableView`（含 2 处 `.search(text:)`）。封装本身在 iOS 17+ 就已委托给原生实现，因此**视觉零变化**，纯代码收敛。

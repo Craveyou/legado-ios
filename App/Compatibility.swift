@@ -296,129 +296,27 @@ extension View {
         scrollContentBackground(.hidden)
     }
 
-    @ViewBuilder
     func readingScrollDismissesKeyboard() -> some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            scrollDismissesKeyboard(.immediately)
-        } else {
-            simultaneousGesture(DragGesture().onChanged { _ in
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            })
-        }
+        scrollDismissesKeyboard(.immediately)
     }
 
-    @ViewBuilder
     func readingTabBarBackground() -> some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            toolbarBackground(ReadingTheme.canvas, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
-        } else {
-            background(ReadingUIKitConfiguration { controller in
-                let appearance = UITabBarAppearance()
-                appearance.configureWithOpaqueBackground()
-                appearance.backgroundColor = UIColor(ReadingTheme.canvas)
-                controller.tabBarController?.tabBar.standardAppearance = appearance
-                controller.tabBarController?.tabBar.scrollEdgeAppearance = appearance
-            })
-        }
+        toolbarBackground(ReadingTheme.canvas, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
     }
 
-    @ViewBuilder
     func readingTabBarHidden() -> some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            toolbar(.hidden, for: .tabBar)
-        } else {
-            background(ReadingHiddenTabBar())
-        }
+        toolbar(.hidden, for: .tabBar)
     }
 
-    @ViewBuilder
     func readingHomeIndicatorHidden(_ hidden: Bool) -> some View {
-        if #available(iOS 16.0, *) {
-            persistentSystemOverlays(hidden ? .hidden : .automatic)
-        } else {
-            self
-        }
+        persistentSystemOverlays(hidden ? .hidden : .automatic)
     }
 
-    @ViewBuilder
     func readingPresentationDetents(_ detents: [ReadingSheetDetent]) -> some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            presentationDetents(Set(detents.map { $0 == .medium ? PresentationDetent.medium : .large }))
-        } else {
-            background(ReadingUIKitConfiguration { controller in
-                var current: UIViewController? = controller
-                while let candidate = current {
-                    if let sheet = candidate.presentationController as? UISheetPresentationController {
-                        sheet.detents = detents.map { $0 == .medium ? .medium() : .large() }
-                        break
-                    }
-                    current = candidate.parent
-                }
-            })
-        }
+        presentationDetents(Set(detents.map { $0 == .medium ? PresentationDetent.medium : .large }))
     }
 
-    @ViewBuilder
     func readingPresentationDragIndicator() -> some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            presentationDragIndicator(.visible)
-        } else {
-            background(ReadingUIKitConfiguration { controller in
-                var current: UIViewController? = controller
-                while let candidate = current {
-                    if let sheet = candidate.presentationController as? UISheetPresentationController {
-                        if !sheet.prefersGrabberVisible { sheet.prefersGrabberVisible = true }
-                        break
-                    }
-                    current = candidate.parent
-                }
-            })
-        }
-    }
-}
-
-private struct ReadingUIKitConfiguration: UIViewControllerRepresentable {
-    let configure: (UIViewController) -> Void
-
-    func makeUIViewController(context: Context) -> Controller { Controller(configure: configure) }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.configure = configure }
-
-    final class Controller: UIViewController {
-        var configure: (UIViewController) -> Void
-
-        init(configure: @escaping (UIViewController) -> Void) {
-            self.configure = configure
-            super.init(nibName: nil, bundle: nil)
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        override func loadView() { view = UIView(); view.isUserInteractionEnabled = false }
-        override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); configure(self) }
-        override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); configure(self) }
-    }
-}
-
-private struct ReadingHiddenTabBar: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) {}
-
-    final class Controller: UIViewController {
-        private weak var hiddenBar: UITabBar?
-        private var previouslyHidden = false
-
-        override func loadView() { view = UIView(); view.isUserInteractionEnabled = false }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            guard let bar = tabBarController?.tabBar else { return }
-            hiddenBar = bar
-            previouslyHidden = bar.isHidden
-            bar.isHidden = true
-        }
-
-        override func viewWillDisappear(_ animated: Bool) {
-            super.viewWillDisappear(animated)
-            hiddenBar?.isHidden = previouslyHidden
-        }
+        presentationDragIndicator(.visible)
     }
 }
