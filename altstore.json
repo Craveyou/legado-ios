@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.53",
+          "buildVersion": "140",
+          "date": "2026-12-05",
+          "localizedDescription": "b140：P3a 低风险 API 收敛（20 处 onChange 改双参、LabeledContent/TextField/scrollContentBackground 走原生、清理 15 处恒真分支与 2 处死代码），无视觉变化。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b140/Legado-xiaohuanxiong-ios26-b140-unsigned.ipa",
+          "size": 25401565,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.51",
           "buildVersion": "138",
           "date": "2026-12-06",
