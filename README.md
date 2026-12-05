@@ -8,10 +8,10 @@
 
 一款以本地文件与 NAS 为主的 iOS 阅读器：TXT / EPUB、本地漫画与短剧、飞牛 NAS 书库，外加一个带油猴脚本的内嵌浏览器
 
-![iOS 15+](https://img.shields.io/badge/iOS-15%2B-315C50)
+![iOS 26+](https://img.shields.io/badge/iOS-26%2B-315C50)
 ![Swift](https://img.shields.io/badge/Swift-F05138?logo=swift&logoColor=white)
 [![GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue)](LICENSE)
-[![GitHub Release](https://img.shields.io/badge/Release-b137-315C50?logo=github)](https://github.com/Craveyou/legado-ios/releases)
+[![GitHub Release](https://img.shields.io/badge/Release-b138-315C50?logo=github)](https://github.com/Craveyou/legado-ios/releases)
 
 [下载安装](#下载安装) · [主要功能](#主要功能) · [应用截图](#应用截图) · [开始使用](#开始使用) · [问题反馈](https://github.com/Craveyou/legado-ios/issues)
 

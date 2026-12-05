@@ -26,7 +26,7 @@
           "localizedDescription": "b137：修复隐藏返回按钮后边缘滑动返回失效（重新接管系统手势）；电影目录也隐藏返回按钮；按钮延迟压到 50ms。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b137/Legado-panda-reader-b137-swipeback-50ms-unsigned.ipa",
           "size": 25521669,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.32",
@@ -35,7 +35,7 @@
           "localizedDescription": "build 119（0.2.32）：彻底移除合集 / NAS 分类页的书名 / 片名搜索框（保留排序）；排查并修复进入分类页转场时顶部导航栏出现白色圆角框的动画问题。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b119/Legado-panda-reader-b119-no-search-unsigned.ipa",
           "size": 25518190,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.31",
@@ -44,7 +44,7 @@
           "localizedDescription": "build 118（0.2.31）：修复进入漫画/整理/短剧/电影分类页时，顶部搜索框在转场动画期间与标题重叠闪烁的问题（改为转场结束后再挂搜索栏）。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b118/Legado-panda-reader-b118-search-anim-unsigned.ipa",
           "size": 25521897,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.30",
@@ -53,7 +53,7 @@
           "localizedDescription": "build 117（0.2.30）：内部结构整理——NASView（1695 行）拆为连接模型/存储、WebDAV 客户端、主页面三个文件。功能与 b116 一致。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b117/Legado-panda-reader-b117-nas-split-unsigned.ipa",
           "size": 25519750,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.29",
@@ -62,7 +62,7 @@
           "localizedDescription": "build 116（0.2.29）：新增「备份与恢复」（我的→其他设置）——阅读排版设置、替换净化规则、TXT 目录规则、最近在读与播放/滚动进度一键导出为 JSON / 从文件导入；电影时长首次探测限流 4 路并发，海报墙首次进入更快更稳。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b116/Legado-panda-reader-b116-backup-probe-unsigned.ipa",
           "size": 25516757,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.28",
@@ -71,7 +71,7 @@
           "localizedDescription": "build 115（0.2.28）：防御性修复——目录/规则合并改为重复键安全插入、HTTP 请求 URL 缺失去掉强解包、清理已失效的「更新 N 章」标记。功能与 b114 一致。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b115/Legado-panda-reader-b115-defensive-fix-unsigned.ipa",
           "size": 25497912,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.27",
@@ -80,7 +80,7 @@
           "localizedDescription": "build 114（0.2.27）：内部结构整理——合集/NAS 首页与最近在读相关视图拆到独立文件，RootTabView 由 1859 行降到 1565 行，功能与 b113 一致。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b114/Legado-panda-reader-b114-split-unsigned.ipa",
           "size": 25499935,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.26",
@@ -89,7 +89,7 @@
           "localizedDescription": "build 113（0.2.26）：合集/NAS 的最近在读卡片新增阅读进度条与百分比；TXT 阅读器底部「上一章 / 下一章」点击后菜单保持显示，可连续翻章；清除阅读器与网络层的强制类型转换，异常时不再崩溃。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b113/Legado-panda-reader-b113-progress-keepmenu-unsigned.ipa",
           "size": 25497431,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.25",
@@ -98,7 +98,7 @@
           "localizedDescription": "build 112（0.2.25）：最近在读支持多条（最多 6 本，横向滑动切换）；漫画/整理/短剧/电影分类页新增名称搜索与排序；继续阅读卡片恢复分类图标、不再贴电影海报。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b112/Legado-panda-reader-b112-recents-search-unsigned.ipa",
           "size": 25492338,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.24",
@@ -107,7 +107,7 @@
           "localizedDescription": "build 111（0.2.24）：分类页加扫描缓存——再次进入漫画/整理/短剧/电影先用上次结果秒开，60 秒内不重复扫目录（NAS 上提升最明显）；下拉刷新或删除后强制重扫。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b111/Legado-panda-reader-b111-scan-cache-unsigned.ipa",
           "size": 25484221,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         },
         {
           "version": "0.2.23",
@@ -116,7 +116,7 @@
           "localizedDescription": "build 110（0.2.23）：①章内「下一章」翻章后，继续阅读记录同步到当前章（原来会停回进入时那一章）；②滚动位置落盘改为 0.5 秒节流并合并写入，滚动更顺、更省电；③删除书/章节失败时弹窗提示原因，不再静默失败。",
           "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b110/Legado-panda-reader-b110-p0-fixes-unsigned.ipa",
           "size": 25474768,
-          "minOSVersion": "15.0"
+          "minOSVersion": "26.0"
         }
       ],
       "appPermissions": {

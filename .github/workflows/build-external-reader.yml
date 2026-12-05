@@ -49,7 +49,37 @@ on:
         default: ''
 
 jobs:
+  test:
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出工程
+        uses: actions/checkout@v4
+
+      - name: 选择 Xcode 27
+        run: |
+          set -euo pipefail
+          CANDIDATE="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$CANDIDATE" ]; then
+            CANDIDATE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          [ -n "$CANDIDATE" ] || { echo "::error::镜像里没有 Xcode"; exit 1; }
+          sudo xcode-select -s "$CANDIDATE/Contents/Developer"
+          xcodebuild -version
+
+      # 首轮观察态：continue-on-error 让测试失败不阻断构建，结果在日志中可见。
+      # 连续两轮稳定后删掉 continue-on-error，转为强制门禁。
+      - name: SwiftPM 单元测试（LegadoCore / AppModels）
+        continue-on-error: true
+        run: swift test --disable-sandbox
+
+      - name: 兼容性静态检查（pbxproj 登记 + iOS 17 API 黑名单）
+        continue-on-error: true
+        run: python3 Tools/check_localmerge.py
+
   build:
+    needs: test
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 90
 
@@ -68,16 +98,16 @@ jobs:
           sudo xcode-select -s "$CANDIDATE/Contents/Developer"
           xcodebuild -version
 
-      - name: 修补过低的部署目标（Xcode 27 对 <15.0 直接报错）
+      - name: 修补过低的部署目标（统一到 26.0）
         run: |
           set -euo pipefail
           find . -name "*.pbxproj" -type f | while read -r f; do
-            sed -i '' -E 's/IPHONEOS_DEPLOYMENT_TARGET = (8|9|10|11|12|13|14)(\.[0-9]+)?;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' "$f"
-            grep -c "IPHONEOS_DEPLOYMENT_TARGET = 15.0" "$f" || true
+            sed -i '' -E 's/IPHONEOS_DEPLOYMENT_TARGET = (8|9|1[0-9]|2[0-5])(\.[0-9]+)?;/IPHONEOS_DEPLOYMENT_TARGET = 26.0;/g' "$f"
+            grep -c "IPHONEOS_DEPLOYMENT_TARGET = 26.0" "$f" || true
           done
           # Podfile platform 行同步抬升
           find . -name "Podfile" -type f | while read -r f; do
-            sed -i '' -E "s/platform :ios, '[0-9.]+'/platform :ios, '15.0'/" "$f" || true
+            sed -i '' -E "s/platform :ios, '[0-9.]+'/platform :ios, '26.0'/" "$f" || true
           done
 
       - name: 安装 CocoaPods 依赖
@@ -112,7 +142,7 @@ jobs:
             PROVISIONING_PROFILE="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
             COMPILER_INDEX_STORE_ENABLE=NO \
-            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            IPHONEOS_DEPLOYMENT_TARGET=26.0 \
             clean archive
 
       - name: 打包未签名 ipa
