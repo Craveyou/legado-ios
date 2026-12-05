@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.56",
+          "buildVersion": "143",
+          "date": "2026-12-05",
+          "localizedDescription": "b143：P5 —— 36 处导航换原生 NavigationStack + navigationDestination，移除 ReadingCompatibility（-uiLegacyCompatibility 开关），App 内 #available 归零。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b143/Legado-xiaohuanxiong-ios26-b143-unsigned.ipa",
+          "size": 25397133,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.55",
           "buildVersion": "142",
           "date": "2026-12-05",
