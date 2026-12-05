@@ -181,7 +181,7 @@ private struct TxtTocRuleEditView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 TextField("名称", text: $value.name)
                 ReadingTextField("目录正则", text: $value.rule, axis: .vertical)

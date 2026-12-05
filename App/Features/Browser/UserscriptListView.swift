@@ -330,7 +330,7 @@ private struct LNUserscriptImportSheet: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 Section {
                     Picker("导入方式", selection: $mode) {
@@ -471,7 +471,7 @@ private struct LNUserscriptDetailView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
@@ -759,7 +759,7 @@ struct LNUserscriptLogView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             VStack(spacing: 0) {
                 Picker("过滤", selection: $filter) {
                     ForEach(Filter.allCases, id: \.self) { item in

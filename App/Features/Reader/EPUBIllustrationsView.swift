@@ -10,7 +10,7 @@ struct EPUBIllustrationsView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 24) {
                     if isLoading {

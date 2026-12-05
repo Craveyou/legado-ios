@@ -237,7 +237,7 @@ struct EPUBReaderView: View {
             }
             activity.beginReading(model.book)
         }) {
-            ReadingNavigationStack {
+            NavigationStack {
                 ReaderView(book: model.book, chapters: model.chapters,
                            initialIndex: model.currentChapter?.index ?? model.initialIndex, usesEPUBLayout: false)
             }
@@ -297,7 +297,7 @@ struct EPUBReaderView: View {
     }
 
     private var tocSheet: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             List(model.tableOfContents) { entry in
                 Button {
                     showsTOC = false
@@ -313,7 +313,7 @@ struct EPUBReaderView: View {
     }
 
     private var settingsSheet: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 Section("阅读方式") {
                     Toggle("滚动阅读", isOn: $scroll)
@@ -338,7 +338,7 @@ struct EPUBReaderView: View {
     }
 
     private var bookmarksSheet: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             List {
                 if activity.bookmarks(for: model.book).isEmpty { Text("还没有书签").foregroundStyle(.secondary) }
                 ForEach(activity.bookmarks(for: model.book)) { bookmark in

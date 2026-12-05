@@ -144,7 +144,7 @@ private struct LocalBookTableOfContentsView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             List(displayed) { chapter in
                 NavigationLink {
                     ReaderView(book: book, chapters: chapters, initialIndex: chapter.index)
@@ -198,7 +198,7 @@ private struct LocalBookTocRuleView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             List {
                 Section("目录规则") {
                     if !book.tocUrl.isEmpty { choice("保留当前规则", value: "current") }

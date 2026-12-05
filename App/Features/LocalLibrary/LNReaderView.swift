@@ -328,7 +328,7 @@ private struct LNReaderTypoSettings: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 14) {

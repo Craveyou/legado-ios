@@ -106,7 +106,7 @@ private struct ReplaceRuleTextImportView: View {
     @EnvironmentObject private var library: ReplaceRuleLibraryModel
     @State private var value = ""
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 Text("粘贴净化规则 JSON、HTTP(S) 链接或 Legado 净化规则深链。").font(.footnote).foregroundStyle(.secondary)
                 SyntaxCodeEditor(text: $value, language: .json)

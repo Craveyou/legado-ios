@@ -33,9 +33,9 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            ReadingNavigationStack {
+            NavigationStack {
                 BookshelfView()
-                .readingNavigationDestination(isPresented: $showsDemoReader) {
+                .navigationDestination(isPresented: $showsDemoReader) {
                     ReaderView(
                         demoBook: DemoContent.books[0],
                         chapters: DemoContent.readerChapters,
@@ -52,21 +52,21 @@ struct RootTabView: View {
                 .tabItem { Label("书架", systemImage: selection == .bookshelf ? "book.fill" : "book").environment(\.symbolVariants, .none) }
                 .tag(Tab.bookshelf)
 
-            ReadingNavigationStack {
+            NavigationStack {
                 LNCollectionTabView(source: LNRoot.localSource())
             }
                 .tabItem { Label("合集", systemImage: selection == .local ? "square.grid.2x2.fill" : "square.grid.2x2").environment(\.symbolVariants, .none) }
                 .tag(Tab.local)
 
-            ReadingNavigationStack { NASCollectionTabView() }
+            NavigationStack { NASCollectionTabView() }
                 .tabItem { Label("NAS", systemImage: "externaldrive").environment(\.symbolVariants, .none) }
                 .tag(Tab.nas)
 
-            ReadingNavigationStack { ExploreView() }
+            NavigationStack { ExploreView() }
                 .tabItem { Label("浏览器", systemImage: "safari").environment(\.symbolVariants, .none) }
                 .tag(Tab.explore)
 
-            ReadingNavigationStack {
+            NavigationStack {
                 if ProcessInfo.processInfo.arguments.contains("-uiDemoRules") {
                     ReplaceRuleManagementView()
                 } else if ProcessInfo.processInfo.arguments.contains("-uiDemoHistory") {
@@ -325,7 +325,7 @@ private struct BookOrderView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             List {
                 Section {
                     ForEach(library.books(in: group)) { book in
@@ -520,7 +520,7 @@ private struct BookGroupManagerView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             List {
                 Section {
                     HStack {
@@ -607,7 +607,7 @@ private struct BookGroupSelectView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             List(customGroups) { group in
                 Button {
                     if !selected.insert(group.id).inserted { selected.remove(group.id) }
@@ -658,7 +658,7 @@ private struct LocalBookImportReviewView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             List(urls, id: \.path) { url in
                 Button {
                     if !selectedPaths.insert(url.path).inserted { selectedPaths.remove(url.path) }
@@ -1337,7 +1337,7 @@ private struct BookmarkEditorView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 Section("原文") { TextEditor(text: $bookText).frame(minHeight: 150) }
                 Section("摘要") { TextEditor(text: $content).frame(minHeight: 120) }

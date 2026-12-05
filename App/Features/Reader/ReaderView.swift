@@ -220,7 +220,7 @@ struct ReaderView: View {
         .sheet(isPresented: $showsStyleControls) { styleControls }
         .sheet(isPresented: $showsContentSearch) { contentSearchSheet }
         .sheet(isPresented: $showsReplaceRules) {
-            ReadingNavigationStack { ReplaceRuleManagementView() }
+            NavigationStack { ReplaceRuleManagementView() }
         }
         .sheet(isPresented: $showsReaderSettings) { readerSettings }
         .sheet(isPresented: $showsClickActionSettings) { clickActionSettings }
@@ -976,7 +976,7 @@ struct ReaderView: View {
 
 
     private var autoReadControls: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 Section {
                     HStack {
@@ -1031,7 +1031,7 @@ struct ReaderView: View {
 
 
     private var styleControls: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 Section("快速排版") {
                     HStack(spacing: 12) {
@@ -1378,7 +1378,7 @@ struct ReaderView: View {
     ]
 
     private var clickActionSettings: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             VStack(spacing: 8) {
                 ForEach(0..<3, id: \.self) { row in
                     HStack(spacing: 8) {
@@ -1459,7 +1459,7 @@ struct ReaderView: View {
 
 
     private var readerSettings: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 Section {
                     Toggle("两端对齐", isOn: $fullJustify)
@@ -1524,7 +1524,7 @@ struct ReaderView: View {
 
 
     private var tableOfContents: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             List {
                 Section {
                     ForEach(tocChapters) { chapter in
@@ -1626,7 +1626,7 @@ struct ReaderView: View {
 
 
     private var contentSearchSheet: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Group {
                 if contentSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ContentUnavailableView("搜索正文", systemImage: "magnifyingglass", description: Text("输入本章正文关键字"))
@@ -1675,7 +1675,7 @@ struct ReaderView: View {
 
 
     private var bookmarksSheet: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Group {
                 let bookmarks = activity.bookmarks(for: book)
                 if bookmarks.isEmpty {

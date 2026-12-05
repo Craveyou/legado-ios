@@ -935,7 +935,7 @@ struct LNChapterListView: View {
         .padding(.top, -22)
         // 章末「下一章」：阅读页直接改 nav.current 原地换章（不退栈、无过渡），
         // 这里不再需要监听 token/dismiss——栈里始终只有一层阅读页，系统返回直接回目录。
-        .readingNavigationDestination(isPresented: $showReader) {
+        .navigationDestination(isPresented: $showReader) {
             if let current = nav.current {
                 LNReaderView(book: book, chapter: current, source: source, chapters: chapters)
             }

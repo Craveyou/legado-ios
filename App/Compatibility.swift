@@ -2,28 +2,6 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 
-enum ReadingCompatibility {
-    static var usesLegacyUI: Bool {
-        #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("-uiLegacyCompatibility")
-        #else
-        false
-        #endif
-    }
-}
-
-struct ReadingNavigationStack<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            NavigationStack { content }
-        } else {
-            NavigationView { content }.navigationViewStyle(.stack)
-        }
-    }
-}
-
 struct ReadingLabeledContent<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
@@ -279,17 +257,6 @@ extension View {
         onError: @escaping (Error) -> Void
     ) -> some View {
         modifier(ReadingPhotoPickerModifier(isPresented: isPresented, onData: onData, onError: onError))
-    }
-
-    @ViewBuilder
-    func readingNavigationDestination<Destination: View>(
-        isPresented: Binding<Bool>, @ViewBuilder destination: () -> Destination
-    ) -> some View {
-        if #available(iOS 16.0, *), !ReadingCompatibility.usesLegacyUI {
-            navigationDestination(isPresented: isPresented, destination: destination)
-        } else {
-            background(NavigationLink(isActive: isPresented, destination: destination) { EmptyView() }.hidden())
-        }
     }
 
     func readingScrollContentBackgroundHidden() -> some View {

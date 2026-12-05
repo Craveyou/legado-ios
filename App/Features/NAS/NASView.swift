@@ -224,7 +224,7 @@ struct FeiniuConnectionFormView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 Section {
                     TextField("名称", text: $name)
@@ -419,7 +419,7 @@ private struct NASDirectoryPicker: View {
     @State private var loading = false
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             VStack(spacing: 0) {
                 // 当前路径：让用户随时知道自己站在哪一层
                 HStack(spacing: 6) {

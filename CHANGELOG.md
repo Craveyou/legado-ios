@@ -4,6 +4,13 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.56（2026-12-06）· build 143
+
+- **API 升级 P5**：36 处 `ReadingNavigationStack` 全部换成原生 `NavigationStack`，2 处 `readingNavigationDestination` 换成 `navigationDestination(isPresented:destination:)`。封装在 iOS 16+ 本就委托给原生实现，故运行时行为一致。
+- **删除 `ReadingCompatibility`**：`usesLegacyUI`（DEBUG 的 `-uiLegacyCompatibility` 开关）与两个 `#available` 分支一并移除——**App/Sources 内 `#available` 归零**。
+- 文档同步：`docs/DEVELOPMENT.md` 更新为 iOS 26 基线，并记录 `Package.swift` tools-version 6.0 平台枚举上限（`.v18`）这一硬约束。
+- `Compatibility.swift` 322 → **289 行**。
+
 ## 0.2.55（2026-12-06）· build 142
 
 - **API 升级 P4**：6 个中低风险封装去掉 iOS 15/16 回退分支，直连原生 API —— `scrollDismissesKeyboard(.immediately)`、`toolbarBackground(_:for:.tabBar)`、`toolbar(.hidden, for:.tabBar)`、`persistentSystemOverlays(_:)`、`presentationDetents(_:)`、`presentationDragIndicator(.visible)`。这些在 26 上本来就已走原生分支，因此**行为与视觉零变化**。

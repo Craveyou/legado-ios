@@ -15,7 +15,7 @@ struct QRCodeImportView: View {
     @State private var delivered = false
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             VStack(spacing: 16) {
                 if cameraAuthorized, scanError == nil {
                     cameraScanner

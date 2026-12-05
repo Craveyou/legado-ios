@@ -24,7 +24,7 @@ struct ReplaceRuleEditorView: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             VStack(spacing: 0) {
                 Picker("模式", selection: $mode) { Text("编辑规则").tag(0); Text("测试规则").tag(1) }
                     .pickerStyle(.segmented).padding()

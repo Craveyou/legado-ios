@@ -839,7 +839,7 @@ private struct LNBrowserFavoriteEditor: View {
     }
 
     var body: some View {
-        ReadingNavigationStack {
+        NavigationStack {
             Form {
                 Section {
                     TextField("名称（可留空）", text: $title)

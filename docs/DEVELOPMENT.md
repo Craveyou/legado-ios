@@ -3,7 +3,7 @@
 ## 环境
 
 - macOS；支持 Swift 6 的 Xcode，当前开发环境为 Xcode 26.1。
-- App 最低 iOS 15.0；核心包也可在 macOS 14+ 测试。
+- App 最低 iOS 26.0（App target 由 `project.pbxproj` 与 CI 命令行共同决定，`Tools/check_localmerge.py` 会校验两者一致）；核心包 SwiftPM 声明仍为 iOS 15 / macOS 14，便于在 macOS 上跑 `swift test`。
 - Swift Package Manager 依赖由 `Package.resolved` 锁定，初次解析需要网络。
 - 运行脚本需 Python 3 和 `rg`（ripgrep）。
 
@@ -64,7 +64,9 @@ RSS 界面回归还验证正文的手动刷新确实重新请求网络。核心�
 
 ## 兼容性验证
 
-最低部署版本为 iOS 15.0。`App/Compatibility.swift` 为导航、分享、照片选择和弹窗提供兼容实现；新增系统 API 时需保留最低版本路径。调试构建可用 `-uiLegacyCompatibility` 启动参数在新系统上执行旧版界面分支，对应回归位于 `Tests/LegadoReaderUITests/`。这些测试不能替代 iOS 15 真机或模拟器实测。
+部署目标为 iOS 26.0，因此不再维护 iOS 15/16 的旧版界面分支：`#available` 条件已全部清除，导航统一使用 `NavigationStack`，空状态使用 `ContentUnavailableView`，`App/Compatibility.swift` 只剩少数语义化薄封装（分享、相册选择、sheet detent 档位、LabeledContent/TextField 语法糖）。`-uiLegacyCompatibility` 启动参数与其旧界面回归已随兼容层退役，UI 测试中的该参数当前为无效标志（保留不影响运行，后续清理）。
+
+注意：`Package.swift` 的 `swift-tools-version 6.0` 平台枚举最高只到 `.v18`，写 `.iOS(.v26)` 会导致清单解析失败，因此库声明保持 `.v15` 不动——App 目标 26 ≥ 库声明 15，链接合法。
 
 搜索调度与缓存回归见 `Tests/LegadoCoreTests/SearchPerformanceTests.swift`，包括复杂书源限流和普通书源的及时执行；这些测试验证行为，不提供真实网络速度排名。
 
