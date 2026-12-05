@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.57",
+          "buildVersion": "144",
+          "date": "2026-12-05",
+          "localizedDescription": "b144：P6（收尾）—— 清除最后一批薄封装（LabeledContent/TextField/12 处 helper/SheetDetent），Compatibility 474→223 行，兼容层仅剩分享/相册/文件选择三个 UIKit 桥；App 内 #available 归零。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b144/Legado-xiaohuanxiong-ios26-b144-unsigned.ipa",
+          "size": 25395444,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.56",
           "buildVersion": "143",
           "date": "2026-12-05",
