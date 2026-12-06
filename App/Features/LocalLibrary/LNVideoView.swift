@@ -945,7 +945,9 @@ struct LNAVPlayerSurface: UIViewControllerRepresentable {
 }
 
 /// AVPlayer 生命周期盒子，对应 `LNKSPlayerBox`：只做进度观察、结束通知、失败上报、清理。
-final class LNAVPlayerBox {
+/// `@unchecked Sendable`：观察者回调全部显式落在 main queue（Swift 6 严格并发下，
+/// KVO 回调线程 → main 的「发送 self」需要这个豁免；实际共享状态只有闭包指针，风险可控）。
+final class LNAVPlayerBox: @unchecked Sendable {
     private(set) var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
