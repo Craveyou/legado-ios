@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.61",
+          "buildVersion": "148",
+          "date": "2026-12-06",
+          "localizedDescription": "b148：修复 b147 内网播放一直加载（播放 URL 改明文 http:5005——播放器网络栈不吃 App 的证书信任，自签 https 会被拒载；外网正规证书不受影响）。另含 P5 目录优化：列书只请求一层（首屏请求数量级下降，章节进书时全量扫，章末「下一章」不变）；列表缓存分级（电影/短剧 5 分钟、漫画/整理 2 分钟）；列书并发内网 8/外网 4。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b148/Legado-xiaohuanxiong-ios26-b148-unsigned.ipa",
+          "size": 22704157,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.60",
           "buildVersion": "147",
           "date": "2026-12-06",
