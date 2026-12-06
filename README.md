@@ -27,14 +27,16 @@
 
 支持 **iOS / iPadOS 15.0 及以上**。
 
-**[前往 GitHub Releases 下载](https://github.com/Craveyou/legado-ios/releases)** — 当前版本 **b137**（0.2.50 build 137）。请下载附件中的 `.ipa` 文件；`Source code` 是源码压缩包。**未签名 IPA 无法在 iOS 上点击直装**，需经以下任一方式安装：
+**[前往 GitHub Releases 下载](https://github.com/Craveyou/legado-ios/releases)** — 当前版本 **b145**（0.2.58 build 145）。请下载附件中的 `.ipa` 文件；`Source code` 是源码压缩包。**未签名 IPA 无法在 iOS 上点击直装**，需经以下任一方式安装：
 
 ### 方式一：AltStore 订阅源（推荐，安装后可直接在手机端更新）
 
 1. 在 iPhone 上安装 **AltStore（Classic）**，并在电脑上运行 AltServer（见 [AltStore 文档](https://faq.altstore.io/)）。
-2. 在 AltStore 的 **Sources → Add Source** 中填入源地址：
-   `https://raw.githubusercontent.com/Craveyou/legado-ios/main/altstore.json`
-3. 添加后即可在 AltStore 中找到「熊猫阅读」并安装；后续 Releases 发新版本时，在 AltStore 里点更新即可，无需再到这里下载 IPA。
+2. 在 AltStore 的 **Sources → Add Source** 中填入源地址（二选一）：
+   - 主源：`https://raw.githubusercontent.com/Craveyou/legado-ios/main/altstore.json`
+   - 备用镜像：`https://cdn.jsdelivr.net/gh/Craveyou/legado-ios@main/altstore.json`
+     （国内网络访问 raw 不稳定时用；jsDelivr 对分支内容有最长约 12 小时缓存，新版本可能延迟出现）
+3. 添加后即可在 AltStore 中找到「熊猫阅读」并安装；后续 Releases 发新版本时，在 AltStore 里点更新即可，无需再到这里下载 IPA。刷新看不到新版时：完全退出 AltStore 重开再刷；仍不行就左滑删除该源后重新添加（强制重建缓存）。
 
 > 免费 Apple 账号签发的 App 通常 7 天到期，AltStore 会在与 AltServer 同 WiFi 时自动后台刷新。订阅源只是分发入口，签名仍走你自己的 Apple 账号。
 
