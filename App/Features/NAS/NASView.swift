@@ -182,8 +182,8 @@ struct FeiniuConnectionFormView: View {
         _password = State(initialValue: connection?.password ?? "")
         _share = State(initialValue: connection?.share ?? "")
         _smbPort = State(initialValue: String(connection?.smbPort ?? 445))
-        _webdavScheme = State(initialValue: connection?.webdavScheme ?? "http")
-        _webdavPort = State(initialValue: String(connection?.webdavPort ?? 5005))
+        _webdavScheme = State(initialValue: connection?.webdavScheme ?? "https")
+        _webdavPort = State(initialValue: String(connection?.webdavPort ?? 5006))
         _webdavRootPath = State(initialValue: connection?.webdavRootPath ?? "/")
         _webdavUsername = State(initialValue: connection?.webdavUsername ?? "")
         _webdavPassword = State(initialValue: connection?.webdavPassword ?? "")
@@ -257,7 +257,7 @@ struct FeiniuConnectionFormView: View {
                         .keyboardType(.URL)
                         .accessibilityIdentifier("nas.form.webdavHost")
                     Picker("协议", selection: $webdavScheme) {
-                        Text("HTTP（默认 5005）").tag("http")
+                        Text("HTTP（5005）").tag("http")
                         Text("HTTPS（默认 5006）").tag("https")
                     }
                     .pickerStyle(.segmented)

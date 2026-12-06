@@ -42,8 +42,10 @@ struct FeiniuConnection: Codable, Identifiable, Hashable, Sendable {
     var password: String = ""
     var share: String = ""                // SMB 共享名
     var smbPort: Int = 445
-    var webdavScheme: String = "http"     // http / https
-    var webdavPort: Int = 5005
+    /// P4：新连接默认 https（自签证书由 FeiniuTrustDelegate 的 TOFU 混合策略处理）。
+    /// 旧连接已保存的 scheme/port 不受影响。
+    var webdavScheme: String = "https"    // http / https
+    var webdavPort: Int = 5006
     var webdavRootPath: String = "/"
     var webdavUsername: String = ""       // 留空复用主账号
     var webdavPassword: String = ""
@@ -220,17 +222,30 @@ final class FeiniuConnectionStore: ObservableObject {
     }
 
     func upsert(_ connection: FeiniuConnection) {
+        let old = connections.first(where: { $0.id == connection.id })
         if let index = connections.firstIndex(where: { $0.id == connection.id }) {
             connections[index] = connection
         } else {
             connections.append(connection)
         }
         persist()
+        // P4-D 逃生口：重新保存连接 = 重置 TOFU 证书信任。
+        // 用户场景是"NAS 换了证书，我确认要重新信任"——重新保存表单即重新走首次信任。
+        // 旧 host 一并重置，避免改地址后旧指纹残留。
+        var hosts = [connection.webdavHost, connection.smbHost]
+        if let old { hosts.append(old.webdavHost); hosts.append(old.smbHost) }
+        for host in Set(hosts) where !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            FeiniuTrustDelegate.resetPinnedCertificate(host: host)
+        }
     }
 
     func delete(_ connection: FeiniuConnection) {
         connections.removeAll { $0.id == connection.id }
         persist()
         UserDefaults.standard.removeObject(forKey: FeiniuNASService.cacheKey(connection.id))
+        // 连同证书 pin 与端点记忆一起清掉，删除重加 = 完全重新信任
+        FeiniuTrustDelegate.resetPinnedCertificate(host: connection.webdavHost)
+        FeiniuTrustDelegate.resetPinnedCertificate(host: connection.smbHost)
+        FeiniuEndpointStore.clear(for: connection)
     }
 }

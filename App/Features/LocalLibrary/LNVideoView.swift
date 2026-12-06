@@ -966,8 +966,9 @@ final class LNAVPlayerBox: @unchecked Sendable {
         let assetOptions: [String: Any]? = headers.map { ["AVURLAssetHTTPHeaderFieldsKey": $0] }
         let item = AVPlayerItem(asset: AVURLAsset(url: url, options: assetOptions))
         let player = AVPlayer(playerItem: item)
-        // 缓冲策略与方案 §5.7 一致：等够 8 秒再起播，宁可多等一点也别一开就卡
-        player.automaticallyWaitsToMinimizeStalling = true
+        // seek 即响应（拖动不转圈）：默认 true 会等重新缓冲到安全水位才恢复播放，
+        // 公网链路 RTT 高时体感为明显卡顿。代价是极端情况 seek 后可能短暂缓冲不足。
+        player.automaticallyWaitsToMinimizeStalling = false
         self.player = player
 
         timeObserver = player.addPeriodicTimeObserver(

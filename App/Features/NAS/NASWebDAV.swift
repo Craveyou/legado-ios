@@ -1,6 +1,7 @@
 import SwiftUI
 import Network
 import Security
+import CryptoKit
 #if canImport(FoundationXML)
 import FoundationXML
 #endif
@@ -36,21 +37,26 @@ struct FeiniuWebDAVEndpoint: Hashable, Sendable {
 }
 
 enum FeiniuEndpointStore {
-    private static func key(_ id: UUID) -> String { "nas.feiniu.webdav.endpoint." + id.uuidString }
+    /// 键带 host（P4-B②）：同一台 NAS 可从内网 IP 或外网域名访问，
+    /// 端点记忆（scheme|port）按 host 分开存，两边互不污染。
+    private static func key(_ id: UUID, host: String) -> String {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "nas.feiniu.webdav.endpoint.\(id.uuidString).\(h.isEmpty ? "*" : h)"
+    }
 
-    static func endpoint(for connection: FeiniuConnection) -> FeiniuWebDAVEndpoint? {
-        guard let raw = UserDefaults.standard.string(forKey: key(connection.id)) else { return nil }
+    static func endpoint(for connection: FeiniuConnection, host: String? = nil) -> FeiniuWebDAVEndpoint? {
+        guard let raw = UserDefaults.standard.string(forKey: key(connection.id, host: host ?? connection.webdavHost)) else { return nil }
         let parts = raw.split(separator: "|")
         guard parts.count == 2, let port = Int(parts[1]) else { return nil }
         return FeiniuWebDAVEndpoint(scheme: String(parts[0]), port: port)
     }
 
-    static func store(_ endpoint: FeiniuWebDAVEndpoint, for connection: FeiniuConnection) {
-        UserDefaults.standard.set("\(endpoint.scheme)|\(endpoint.port)", forKey: key(connection.id))
+    static func store(_ endpoint: FeiniuWebDAVEndpoint, for connection: FeiniuConnection, host: String? = nil) {
+        UserDefaults.standard.set("\(endpoint.scheme)|\(endpoint.port)", forKey: key(connection.id, host: host ?? connection.webdavHost))
     }
 
-    static func clear(for connection: FeiniuConnection) {
-        UserDefaults.standard.removeObject(forKey: key(connection.id))
+    static func clear(for connection: FeiniuConnection, host: String? = nil) {
+        UserDefaults.standard.removeObject(forKey: key(connection.id, host: host ?? connection.webdavHost))
     }
 }
 
@@ -177,14 +183,67 @@ final class FeiniuTrustDelegate: NSObject, URLSessionTaskDelegate, @unchecked Se
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-           let trust = challenge.protectionSpace.serverTrust {
-            let note = Self.subject(of: trust)
-            lock.lock(); certificateNote = note; lock.unlock()
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
+        Self.evaluate(challenge: challenge, completionHandler: completionHandler)
+    }
+
+    /// TLS 信任评估（静态可复用）：多个 delegate（如断点续传的下载 session）共用同一套逻辑。
+    static func evaluate(challenge: URLAuthenticationChallenge,
+                         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
             completionHandler(.performDefaultHandling, nil)
+            return
         }
+        let host = challenge.protectionSpace.host
+        let note = subject(of: trust)
+        shared.lock.lock(); shared.certificateNote = note; shared.lock.unlock()
+
+        // P4-D 证书 TOFU pinning（混合策略）：
+        // 系统能验证通过的证书（正规 CA，如反代的 Let's Encrypt）交给系统处理 —— CA 续期换证不会误伤；
+        // 验证失败的（自签证书场景）才走 TOFU：首次连接记录叶子证书 SHA-256，
+        // 之后指纹不一致即拒绝（防中间人换证），逃生口见 resetPinnedCertificate(host:)。
+        var trustError: NSError?
+        if SecTrustEvaluateWithError(trust, &trustError) {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let digest = leafDigest(of: trust) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let pinKey = Self.pinKey(host)
+        if let stored = UserDefaults.standard.string(forKey: pinKey) {
+            if stored == digest {
+                completionHandler(.useCredential, URLCredential(trust: trust))
+            } else {
+                shared.lock.lock()
+                shared.certificateNote = "证书与首次记录不一致（现 \(note ?? "?")），已拒绝连接。可能是中间人攻击；若确认是 NAS 换了证书，重新保存 NAS 连接即可重新信任"
+                shared.lock.unlock()
+                completionHandler(.cancelAuthenticationChallenge, nil)
+            }
+        } else {
+            // 首次见到该 host 的自签证书：信任并记录指纹（Trust On First Use）
+            UserDefaults.standard.set(digest, forKey: pinKey)
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+    }
+
+    /// TOFU 指纹存储键：按 host 分键 —— 内网 IP 与外网域名各存各的，切 host 不会互判"证书被换"（P4-B② 前提）。
+    private static func pinKey(_ host: String) -> String { "nas.cert.pin." + host }
+
+    /// 逃生口：重置某 host 的 TOFU 信任。用户重新保存 NAS 连接时调用（NASConnection.upsert），
+    /// 下次连接会重新走"首次信任"流程。不能远程触发，所以不影响防护强度。
+    static func resetPinnedCertificate(host: String) {
+        guard !host.isEmpty else { return }
+        UserDefaults.standard.removeObject(forKey: pinKey(host))
+    }
+
+    /// 叶子证书内容的 SHA-256（十六进制）。用证书数据而非公钥：自签证书整个文件就是信任锚。
+    private static func leafDigest(of trust: SecTrust) -> String? {
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first else { return nil }
+        let digest = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private static func subject(of trust: SecTrust) -> String? {
@@ -259,13 +318,15 @@ enum NASNetwork {
         probeCache.clear()
     }
 
-    static func canReachSMB(host: String, port: Int, timeout: TimeInterval = 1.5) async -> Bool {
+    /// `cacheTTL`：结果缓存时长。列表路径默认 5 秒；播放起播路径传 30 秒 ——
+    /// 外网下探测失败要等满 1.5s 超时，5 秒一过期就每次换片/取时长都白等（P4-B②）。
+    static func canReachSMB(host: String, port: Int, timeout: TimeInterval = 1.5, cacheTTL: TimeInterval = 5) async -> Bool {
         let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, (1...65535).contains(port),
               let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else { return false }
 
         let cacheKey = "\(trimmed):\(port)"
-        if let hit = probeCache.value(for: cacheKey, ttl: 5) { return hit }
+        if let hit = probeCache.value(for: cacheKey, ttl: cacheTTL) { return hit }
 
         let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(trimmed), port: nwPort)
         let reachable = await withCheckedContinuation { continuation in
@@ -493,19 +554,37 @@ enum FeiniuWebDAV {
         }
     }
 
+    /// WebDAV 下载（P4 断点续传）：URLSessionDownloadTask + resumeData。
+    /// 中断（网络断/切后台/超时）时续传数据落盘到 feiniu-part 目录；
+    /// 再次调同一文件自动续传，不再从头拉整片 9GB。SMB 下载不做续传
+    ///（AMSMB2 不支持，内网带宽下中断重下代价小）。
     static func download(_ connection: FeiniuConnection, entry: NASEntry) async throws -> URL {
-        var urlRequest = try makeRequest(connection, method: "GET", path: connection.webdavPath(for: entry.path))
-        let session = makeSession()
-        let (tempURL, response) = try await session.download(for: urlRequest)
-        guard let http = response as? HTTPURLResponse else { throw FeiniuError.nonHTTP }
-        guard (200...299).contains(http.statusCode) else { throw FeiniuError.http(http.statusCode) }
-
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("feiniu-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory
+            .appendingPathComponent("feiniu-part-\(connection.id.uuidString)", isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         let filename = entry.name.isEmpty ? "download" : entry.name
         let target = folder.appendingPathComponent(filename)
-        try FileManager.default.moveItem(at: tempURL, to: target)
-        return target
+        let resumeFile = folder.appendingPathComponent(filename + ".resume")
+
+        // 每次下载一个独立 session：delegate 各管各的续传，用完失效
+        let delegate = FeiniuDownloadDelegate()
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 60          // 无数据间隔上限
+        config.timeoutIntervalForResource = 7 * 86400  // 大文件总时长不设限
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let task: URLSessionDownloadTask
+        if let resumeData = try? Data(contentsOf: resumeFile),
+           let resumed = session.downloadTask(withResumeData: resumeData) {
+            task = resumed   // 有断点：续拉
+        } else {
+            task = session.downloadTask(with: try makeRequest(connection, method: "GET", path: connection.webdavPath(for: entry.path)))
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            delegate.begin(task: task, resumeFile: resumeFile, target: target, continuation: continuation)
+        }
     }
 
     /// 视频/音频流式播放：探测多个候选路径后返回真正可达的远端 GET URL + 认证头。
@@ -649,9 +728,10 @@ enum FeiniuWebDAV {
                                     endpoint: FeiniuWebDAVEndpoint? = nil,
                                     host: String? = nil) throws -> URLRequest {
         guard !connection.webdavHost.isEmpty else { throw FeiniuError.invalidAddress }
-        // 优先用探测命中的端点（可能是 5006 或 443），否则回到用户配置
+        // 优先用探测命中的端点（可能是 5006 或 443），否则回到用户配置。
+        // 端点记忆按 host 分键（P4-B②）：内网 IP 与外网域名各查各的。
         let resolved = endpoint
-            ?? FeiniuEndpointStore.endpoint(for: connection)
+            ?? FeiniuEndpointStore.endpoint(for: connection, host: host)
             ?? FeiniuWebDAVEndpoint(scheme: connection.webdavScheme, port: connection.webdavPort)
         guard (1...65535).contains(resolved.port) else { throw FeiniuError.invalidAddress }
         var components = URLComponents()
@@ -725,6 +805,207 @@ final class NASTimedCache<V: Sendable>: @unchecked Sendable {
         for key in storage.keys where key.contains(prefix) {
             storage[key] = nil
         }
+    }
+}
+
+/// NAS 下载缓存（P4）：LRU 15GB 配额 + 7 天超期 + manifest 记账（方案 §5.8）。
+/// 设计要点：
+/// - **用 manifest 记账而不是扫盘**：`tmp/feiniu-manifest.json` 记录每条
+///   {key, path, size, lastAccess}，命中/登记时更新；清理只读 manifest 算总量，
+///   绝不递归遍历 15GB 目录求大小（那是启动卡顿的性能陷阱）。
+/// - 一致性兜底：首次使用时对 tmp 下的 `feiniu-*` 目录做**一层**目录名比对，
+///   不在 manifest 记录里的（崩溃/旧版遗留）直接删 —— 只列目录名，不下钻算大小。
+/// - 超期：lastAccess 超过 7 天的条目连同文件与所在目录一起删（启动清超期）。
+/// - 配额：总量超 15GB 按 lastAccess 从旧到新删，删到 90% 停手，避免每次下载都触发。
+final class FeiniuDownloadCache: @unchecked Sendable {
+    static let shared = FeiniuDownloadCache()
+
+    /// 配额：15 GiB（4K 电影单部 ~9GB，5GB 连一部都存不下，用户已确认 15GB）
+    static let quotaBytes: Int64 = 15 * 1024 * 1024 * 1024
+    /// 清理目标：删到配额 90%，给后续下载留余量
+    static let shrinkTarget: Int64 = quotaBytes * 9 / 10
+    /// 超期天数：7 天未访问即回收
+    static let maxAgeSeconds: TimeInterval = 7 * 86400
+
+    struct Entry: Codable {
+        var key: String
+        var path: String
+        var size: Int64
+        var lastAccess: Date
+    }
+
+    private let lock = NSLock()
+    private var started = false
+    private let manager = FileManager.default
+
+    private var manifestURL: URL {
+        manager.temporaryDirectory.appendingPathComponent("feiniu-manifest.json")
+    }
+
+    /// 缓存键：连接 id + 共享内路径（同一条 NAS 连接上同一路径视为同一文件）
+    static func cacheKey(connection: FeiniuConnection, path: String) -> String {
+        connection.id.uuidString + "|" + path
+    }
+
+    /// 命中且文件还在磁盘上 → 返回路径并刷新 lastAccess（下载复用）；
+    /// 未命中返回 nil，调用方正常下载后调 record 登记。
+    func cachedFile(key: String) -> URL? {
+        lock.lock(); defer { lock.unlock() }
+        startIfNeededLocked()
+        var entries = loadManifestLocked()
+        guard let index = entries.firstIndex(where: { $0.key == key }),
+              manager.fileExists(atPath: entries[index].path) else { return nil }
+        entries[index].lastAccess = Date()
+        saveManifestLocked(entries)
+        return URL(fileURLWithPath: entries[index].path)
+    }
+
+    /// 下载完成登记：记实际文件大小，然后执行一次配额清理。
+    func record(key: String, url: URL) {
+        lock.lock(); defer { lock.unlock() }
+        startIfNeededLocked()
+        var entries = loadManifestLocked()
+        let attrs = try? manager.attributesOfItem(atPath: url.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        entries.removeAll { $0.key == key }
+        entries.append(Entry(key: key, path: url.path, size: size, lastAccess: Date()))
+        saveManifestLocked(entries)
+        enforceQuotaLocked()
+    }
+
+    // MARK: - 内部（调用方必须已持锁）
+
+    /// 首次使用时的一次性清理：超期条目、文件丢失条目、孤儿目录、超配额。
+    private func startIfNeededLocked() {
+        guard !started else { return }
+        started = true
+
+        var entries = loadManifestLocked()
+        let cutoff = Date().addingTimeInterval(-maxAgeSeconds)
+        entries.removeAll { entry in
+            let expired = entry.lastAccess < cutoff
+            let missing = !manager.fileExists(atPath: entry.path)
+            if expired || missing { removeFiles(of: entry) }
+            return expired || missing
+        }
+
+        // 孤儿目录回收：只列 tmp 一层目录名与 manifest 比对，不下钻。
+        // feiniu-part-* 是断点续传目录：24 小时内动过的不能删（.resume 断点在里面，
+        // 并发下载期间它还没进 manifest）；超 24 小时视为放弃的半截下载，一并回收。
+        let recordedDirs = Set(entries.map { URL(fileURLWithPath: $0.path).deletingLastPathComponent().path })
+        if let items = try? manager.contentsOfDirectory(at: manager.temporaryDirectory, includingPropertiesForKeys: nil) {
+            for item in items where item.lastPathComponent.hasPrefix("feiniu-") {
+                guard item.path != manifestURL.path, !recordedDirs.contains(item.path) else { continue }
+                if item.lastPathComponent.hasPrefix("feiniu-part-"),
+                   let attrs = try? manager.attributesOfItem(atPath: item.path),
+                   let modified = attrs[.modificationDate] as? Date,
+                   Date().timeIntervalSince(modified) < 24 * 3600 {
+                    continue
+                }
+                try? manager.removeItem(at: item)
+            }
+        }
+
+        saveManifestLocked(entries)
+        enforceQuotaLocked()
+    }
+
+    /// 超配额：按 lastAccess 从旧到新删，总量降到 90% 以下停手。
+    private func enforceQuotaLocked() {
+        var entries = loadManifestLocked()
+        let total = entries.reduce(Int64(0)) { $0 + $1.size }
+        guard total > Self.quotaBytes else { return }
+
+        var freed: Int64 = 0
+        var removedKeys = Set<String>()
+        for victim in entries.sorted(by: { $0.lastAccess < $1.lastAccess }) {
+            guard total - freed > Self.shrinkTarget else { break }
+            removeFiles(of: victim)
+            freed += victim.size
+            removedKeys.insert(victim.key)
+        }
+        entries.removeAll { removedKeys.contains($0.key) }
+        saveManifestLocked(entries)
+    }
+
+    /// 删文件 + 所在的 feiniu-* 目录（下载目录里通常只有这一个文件）。
+    private func removeFiles(of entry: Entry) {
+        try? manager.removeItem(atPath: entry.path)
+        let folder = URL(fileURLWithPath: entry.path).deletingLastPathComponent()
+        if folder.lastPathComponent.hasPrefix("feiniu-") {
+            try? manager.removeItem(at: folder)
+        }
+    }
+
+    private func loadManifestLocked() -> [Entry] {
+        guard let data = try? Data(contentsOf: manifestURL),
+              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
+        return entries
+    }
+
+    private func saveManifestLocked(_ entries: [Entry]) {
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        try? data.write(to: manifestURL, options: .atomic)
+    }
+}
+
+/// WebDAV 断点续传的 async 包装 delegate（P4）。
+/// 中断时 URLSession 把续传数据（resumeData）放进错误 userInfo，落盘保存；
+/// 调用方重试同一文件时用 resumeData 续传，底层自动向服务端发 Range 断点续拉。
+/// 证书信任复用 FeiniuTrustDelegate.evaluate（自签 NAS 也要能下）。
+final class FeiniuDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URL, Error>?
+    private var resumeFile: URL?
+    private var target: URL?
+    private var finished = false
+
+    /// 记好参数后启动任务（delegate 回调都在自己的串行队列上，状态由 lock 保护）。
+    func begin(task: URLSessionDownloadTask, resumeFile: URL, target: URL,
+               continuation: CheckedContinuation<URL, Error>) {
+        lock.lock()
+        self.resumeFile = resumeFile
+        self.target = target
+        self.continuation = continuation
+        lock.unlock()
+        task.resume()
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        // location 是临时文件，回调返回后 session 会删 —— 必须在本回调内同步搬走
+        lock.lock(); defer { lock.unlock() }
+        guard let target = target else { return }
+        do {
+            try FileManager.default.removeItem(at: target)
+            try FileManager.default.moveItem(at: location, to: target)
+            // 下载成功，续传数据作废
+            if let resumeFile { try? FileManager.default.removeItem(at: resumeFile) }
+            finish(.success(target))
+        } catch {
+            finish(.failure(error))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error else { return }   // 成功路径由 didFinishDownloadingTo 收尾
+        lock.lock(); defer { lock.unlock() }
+        if let resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
+           let resumeFile = resumeFile {
+            // 中断但可续传：保存续传数据，下次重试自动断点续拉
+            try? resumeData.write(to: resumeFile, options: .atomic)
+        } else if let resumeFile {
+            // 拿不到续传数据（404 / 参数错等），清掉旧数据防止下次用坏文件续传
+            try? FileManager.default.removeItem(at: resumeFile)
+        }
+        finish(.failure(error))
+    }
+
+    private func finish(_ result: Result<URL, Error>) {
+        guard !finished else { return }
+        finished = true
+        continuation?.resume(with: result)
+        continuation = nil
     }
 }
 
@@ -879,18 +1160,20 @@ enum FeiniuNASService {
     ///（WebDAV 服务在 NAS 上局域网/外网都可达，SMB 则无法 HTTP 流式）。
     /// 返回 nil 表示该链路不支持流式，调用方回退整文件下载。
     static func streamingVideo(_ connection: FeiniuConnection, path: String) async -> (URL, [String: String])? {
-        // 两个地址任一可用即可：P4 启用内网直连后，可能只配了 smbHost 而没填域名
+        // 两个地址任一可用即可：内网直连启用后，可能只配了 smbHost 而没填域名
         guard !connection.webdavHost.isEmpty || !connection.smbHost.isEmpty else { return nil }
-        // 内网可达时就打 smbHost，把播放钉在局域网，省掉"域名 → 公网 → NAT 回环"。
-        // 目前传 nil（行为与旧版一致）；启用开关见 P4 的 B②。
-        let host = webdavHost(for: connection, smbReachable: false)
+        // P4-B② 启用：内网可达（445 握手成功）时打 smbHost，播放钉在局域网，
+        // 省掉"域名 → 公网 → NAT 回环"整条绕路。探测带 30s TTL 缓存，不反复串进起播路径。
+        // 前提已就位：证书 pinning 与 EndpointStore 均按 host 分键，内外网互不污染。
+        let lanReachable = await NASNetwork.canReachSMB(host: connection.smbHost, port: connection.smbPort, cacheTTL: 30)
+        let host = webdavHost(for: connection, smbReachable: lanReachable)
         return await FeiniuWebDAV.streamingVideo(connection, path: path, host: host)
     }
 
     /// WebDAV 请求该用哪个 host：内网可达且配了内网 IP 就用 IP，否则回退外网域名。
-    /// 注意两件事，启用时必须一起处理：
-    /// 1. 证书 pinning 按 host 分键 —— 切到 IP 后证书 subject 不含 IP，单键会互判"证书被换"。
-    /// 2. `FeiniuEndpointStore` 的键要带 host，否则内网命中会污染外网的端点记忆。
+    /// 启用时的两个坑已处理：
+    /// 1. 证书 pinning 按 host 分键（`FeiniuTrustDelegate.pinKey`）—— 切到 IP 后不会与域名的指纹互判。
+    /// 2. `FeiniuEndpointStore` 的键已带 host —— 内网命中不会污染外网的端点记忆。
     static func webdavHost(for connection: FeiniuConnection, smbReachable: Bool) -> String? {
         let lan = connection.smbHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard smbReachable, !lan.isEmpty else { return nil }
@@ -898,6 +1181,10 @@ enum FeiniuNASService {
     }
 
     static func download(_ connection: FeiniuConnection, entry: NASEntry) async throws -> URL {
+        // P4：命中缓存直接复用（同路径重复下载不再整片重传），并刷新 LRU
+        let cacheKey = FeiniuDownloadCache.cacheKey(connection: connection, path: entry.path)
+        if let hit = FeiniuDownloadCache.shared.cachedFile(key: cacheKey) { return hit }
+
         let smbReachable = await NASNetwork.canReachSMB(host: connection.smbHost, port: connection.smbPort)
         let expected: NASProtocol = smbReachable ? .smb : .webdav
         let proto: NASProtocol
@@ -907,10 +1194,14 @@ enum FeiniuNASService {
         } else {
             proto = try await resolve(connection)
         }
+        let url: URL
         switch proto {
-        case .smb: return try await FeiniuSMB.download(connection, entry: entry)
-        case .webdav: return try await FeiniuWebDAV.download(connection, entry: entry)
+        case .smb: url = try await FeiniuSMB.download(connection, entry: entry)
+        case .webdav: url = try await FeiniuWebDAV.download(connection, entry: entry)
         }
+        // 登记进 manifest 并触发 15GB LRU 清理
+        FeiniuDownloadCache.shared.record(key: cacheKey, url: url)
+        return url
     }
 
     private static func fetch(_ connection: FeiniuConnection, proto: NASProtocol, path: String) async throws -> [NASEntry] {
