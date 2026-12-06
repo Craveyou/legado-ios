@@ -1,4 +1,6 @@
 @preconcurrency import AVFoundation
+// AVPlayerViewController / AVLayerVideoGravity 在 AVKit，不在 AVFoundation
+import AVKit
 import SwiftUI
 @preconcurrency import KSPlayer
 
