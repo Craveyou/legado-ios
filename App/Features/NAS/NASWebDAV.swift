@@ -202,7 +202,7 @@ final class FeiniuTrustDelegate: NSObject, URLSessionTaskDelegate, @unchecked Se
         // 系统能验证通过的证书（正规 CA，如反代的 Let's Encrypt）交给系统处理 —— CA 续期换证不会误伤；
         // 验证失败的（自签证书场景）才走 TOFU：首次连接记录叶子证书 SHA-256，
         // 之后指纹不一致即拒绝（防中间人换证），逃生口见 resetPinnedCertificate(host:)。
-        var trustError: NSError?
+        var trustError: CFError?
         if SecTrustEvaluateWithError(trust, &trustError) {
             completionHandler(.performDefaultHandling, nil)
             return
@@ -576,9 +576,9 @@ enum FeiniuWebDAV {
         defer { session.finishTasksAndInvalidate() }
 
         let task: URLSessionDownloadTask
-        if let resumeData = try? Data(contentsOf: resumeFile),
-           let resumed = session.downloadTask(withResumeData: resumeData) {
-            task = resumed   // 有断点：续拉
+        if FileManager.default.fileExists(atPath: resumeFile.path),
+           let resumeData = try? Data(contentsOf: resumeFile) {
+            task = session.downloadTask(withResumeData: resumeData)   // 有断点：续拉
         } else {
             task = session.downloadTask(with: try makeRequest(connection, method: "GET", path: connection.webdavPath(for: entry.path)))
         }
@@ -881,7 +881,7 @@ final class FeiniuDownloadCache: @unchecked Sendable {
         started = true
 
         var entries = loadManifestLocked()
-        let cutoff = Date().addingTimeInterval(-maxAgeSeconds)
+        let cutoff = Date().addingTimeInterval(-Self.maxAgeSeconds)
         entries.removeAll { entry in
             let expired = entry.lastAccess < cutoff
             let missing = !manager.fileExists(atPath: entry.path)
