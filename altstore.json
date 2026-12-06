@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.59",
+          "buildVersion": "146",
+          "date": "2026-12-06",
+          "localizedDescription": "b146：P2a —— 新增播放器内核并存开关（其他设置 → 播放 → 播放器内核）：兼容（KSPlayer，默认）/ 系统（AVPlayer，起播更快更省电，仅支持 mp4/mov 等原生格式）。另含流式探测判据收紧（必须 206 + Content-Range）与探测超时下调（6s→3s）。AVPlayer 控制条为系统原生样式，外挂字幕待 P2b。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b146/Legado-xiaohuanxiong-ios26-b146-unsigned.ipa",
+          "size": 22685047,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.58",
           "buildVersion": "145",
           "date": "2026-12-06",
