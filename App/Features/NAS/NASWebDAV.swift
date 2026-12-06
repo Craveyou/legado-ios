@@ -518,16 +518,17 @@ enum FeiniuWebDAV {
     /// 做法：生成候选路径（配置根+共享名、配置根、共享名、原路径），
     /// 用 Range: bytes=0-1 小请求并行探测，命中的缓存下来下次优先用。
     /// 全部失败返回 nil，调用方回退整文件下载。
-    static func streamingVideo(_ connection: FeiniuConnection, path: String) async -> (URL, [String: String])? {
-        guard !connection.webdavHost.isEmpty else { return nil }
+    static func streamingVideo(_ connection: FeiniuConnection, path: String,
+                               host: String? = nil) async -> (URL, [String: String])? {
+        guard !connection.webdavHost.isEmpty || !(host ?? "").isEmpty else { return nil }
         let candidates = streamCandidatePaths(connection, path: path)
         guard !candidates.isEmpty else { return nil }
         // 上次命中的候选优先（局域网/WAN 都稳），miss 再全量探测
         if let cached = streamStyleCache.get(connection), candidates.indices.contains(cached),
-           let hit = await probeSingleStream(connection, path: candidates[cached]) {
+           let hit = await probeSingleStream(connection, path: candidates[cached], host: host) {
             return hit
         }
-        guard let (index, result) = await firstWorkingStream(connection, candidates: candidates) else {
+        guard let (index, result) = await firstWorkingStream(connection, candidates: candidates, host: host) else {
             return nil
         }
         streamStyleCache.set(connection, index)
@@ -552,11 +553,12 @@ enum FeiniuWebDAV {
         return list
     }
 
-    /// 并行探测全部候选，第一个命中（200/206）的胜出
-    private static func firstWorkingStream(_ connection: FeiniuConnection, candidates: [String]) async -> (Int, (URL, [String: String]))? {
+    /// 并行探测全部候选，第一个命中（206 + Content-Range）的胜出
+    private static func firstWorkingStream(_ connection: FeiniuConnection, candidates: [String],
+                                           host: String? = nil) async -> (Int, (URL, [String: String]))? {
         await withTaskGroup(of: (Int, URL, [String: String])?.self) { group in
             for (index, candidate) in candidates.enumerated() {
-                guard let request = try? makeRequest(connection, method: "GET", path: candidate),
+                guard let request = try? makeRequest(connection, method: "GET", path: candidate, host: host),
                       let url = request.url,
                       let auth = request.value(forHTTPHeaderField: "Authorization") else { continue }
                 group.addTask {
@@ -576,24 +578,42 @@ enum FeiniuWebDAV {
         }
     }
 
-    private static func probeSingleStream(_ connection: FeiniuConnection, path: String) async -> (URL, [String: String])? {
-        guard let request = try? makeRequest(connection, method: "GET", path: path),
+    private static func probeSingleStream(_ connection: FeiniuConnection, path: String,
+                                          host: String? = nil) async -> (URL, [String: String])? {
+        guard let request = try? makeRequest(connection, method: "GET", path: path, host: host),
               let url = request.url,
               let auth = request.value(forHTTPHeaderField: "Authorization") else { return nil }
         guard await probeStream(url, connection: connection) else { return nil }
         return (url, ["Authorization": auth])
     }
 
-    /// 轻量探活：只取前 2 字节，200/206 视为可用（206 还顺带确认服务端支持 Range）
-    private static func probeStream(_ url: URL, connection: FeiniuConnection, timeout: TimeInterval = 6) async -> Bool {
+    /// 轻量探活：只取前 2 字节。判据是「206 + 带 Content-Range + 总长 > 2」，三条缺一不可。
+    /// - `200` 不算支持：服务端忽略 Range 时会整包回吐，播放器一拖动就废。
+    /// - 用 `bytes(for:)` 而非 `data(for:)`：后者会把整个 body 读进内存，一旦对方对
+    ///   `bytes=0-1` 返回 200 + 完整文件（实测片库里有 9.05 GiB 的），探测本身就成了内存炸弹。
+    /// - 超时 3s：4 个候选路径是并行探测的，总耗时取最慢的一个，所以这个值就是最坏等待；
+    ///   再短会误伤外网首次 TLS 握手（高 RTT），误判成"不支持"反而退到更慢的下载兜底。
+    private static func probeStream(_ url: URL, connection: FeiniuConnection, timeout: TimeInterval = 3) async -> Bool {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
         let basic = Data("\(connection.effectiveWebDAVUsername):\(connection.effectiveWebDAVPassword)".utf8).base64EncodedString()
         request.setValue("Basic \(basic)", forHTTPHeaderField: "Authorization")
-        guard let (_, response) = try? await makeSession().data(for: request),
+        guard let (bytes, response) = try? await makeSession().bytes(for: request),
               let http = response as? HTTPURLResponse else { return false }
-        return http.statusCode == 200 || http.statusCode == 206
+        // 只要响应头；body 一个字节都不读
+        bytes.task.cancel()
+        guard http.statusCode == 206,
+              let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+              let total = totalBytes(from: contentRange),
+              total > 2 else { return false }
+        return true
+    }
+
+    /// `"bytes 0-1/9714799588"` → `9714799588`；`"bytes 0-1/*"` → `nil`
+    private static func totalBytes(from contentRange: String) -> Int64? {
+        guard let slash = contentRange.lastIndex(of: "/") else { return nil }
+        return Int64(contentRange[contentRange.index(after: slash)...])
     }
 
     /// 探测命中样式缓存（并发安全）：整条连接配置 → 候选索引
@@ -621,7 +641,13 @@ enum FeiniuWebDAV {
         return (data, http)
     }
 
-    private static func makeRequest(_ connection: FeiniuConnection, method: String, path: String, timeout: TimeInterval = 25, endpoint: FeiniuWebDAVEndpoint? = nil) throws -> URLRequest {
+    /// - Parameter host: 可选覆盖 host。默认 `connection.webdavHost`（外网域名）；
+    ///   内网可达时由调用方传 `smbHost`，把请求钉在局域网，省掉
+    ///   "域名 → 公网 → NAT 回环"的一整圈。当前只加了参数、未启用（启用见 P4）。
+    private static func makeRequest(_ connection: FeiniuConnection, method: String, path: String,
+                                    timeout: TimeInterval = 25,
+                                    endpoint: FeiniuWebDAVEndpoint? = nil,
+                                    host: String? = nil) throws -> URLRequest {
         guard !connection.webdavHost.isEmpty else { throw FeiniuError.invalidAddress }
         // 优先用探测命中的端点（可能是 5006 或 443），否则回到用户配置
         let resolved = endpoint
@@ -630,7 +656,7 @@ enum FeiniuWebDAV {
         guard (1...65535).contains(resolved.port) else { throw FeiniuError.invalidAddress }
         var components = URLComponents()
         components.scheme = resolved.scheme
-        components.host = connection.webdavHost
+        components.host = host ?? connection.webdavHost
         components.port = resolved.usesStandardPort ? nil : resolved.port
         let target = path.isEmpty ? "/" : path
         components.path = target.hasPrefix("/") ? target : "/" + target
@@ -853,8 +879,22 @@ enum FeiniuNASService {
     ///（WebDAV 服务在 NAS 上局域网/外网都可达，SMB 则无法 HTTP 流式）。
     /// 返回 nil 表示该链路不支持流式，调用方回退整文件下载。
     static func streamingVideo(_ connection: FeiniuConnection, path: String) async -> (URL, [String: String])? {
-        guard !connection.webdavHost.isEmpty else { return nil }
-        return await FeiniuWebDAV.streamingVideo(connection, path: path)
+        // 两个地址任一可用即可：P4 启用内网直连后，可能只配了 smbHost 而没填域名
+        guard !connection.webdavHost.isEmpty || !connection.smbHost.isEmpty else { return nil }
+        // 内网可达时就打 smbHost，把播放钉在局域网，省掉"域名 → 公网 → NAT 回环"。
+        // 目前传 nil（行为与旧版一致）；启用开关见 P4 的 B②。
+        let host = webdavHost(for: connection, smbReachable: false)
+        return await FeiniuWebDAV.streamingVideo(connection, path: path, host: host)
+    }
+
+    /// WebDAV 请求该用哪个 host：内网可达且配了内网 IP 就用 IP，否则回退外网域名。
+    /// 注意两件事，启用时必须一起处理：
+    /// 1. 证书 pinning 按 host 分键 —— 切到 IP 后证书 subject 不含 IP，单键会互判"证书被换"。
+    /// 2. `FeiniuEndpointStore` 的键要带 host，否则内网命中会污染外网的端点记忆。
+    static func webdavHost(for connection: FeiniuConnection, smbReachable: Bool) -> String? {
+        let lan = connection.smbHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard smbReachable, !lan.isEmpty else { return nil }
+        return lan
     }
 
     static func download(_ connection: FeiniuConnection, entry: NASEntry) async throws -> URL {
