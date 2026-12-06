@@ -444,7 +444,7 @@ final class LNScanCache {
         countEntries.removeAll()
     }
 
-    private func isFresh(_ time: Date?, ttl: TimeInterval = Self.ttl) -> Bool {
+    private func isFresh(_ time: Date?, ttl: TimeInterval) -> Bool {
         guard let time else { return false }
         return Date().timeIntervalSince(time) < Self.ttl
     }
