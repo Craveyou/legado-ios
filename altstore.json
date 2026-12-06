@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.60",
+          "buildVersion": "147",
+          "date": "2026-12-06",
+          "localizedDescription": "b147：P4（NAS 网络层六项）—— 证书 TOFU pinning（自签证书防中间人，正规证书不受影响）；内网播放直连（在家播放不再绕公网回环，起播变快）；下载缓存 LRU 15GB + manifest 记账；下载复用（同文件不重传）；WebDAV 断点续传（中断重试自动续拉）；新建连接默认 https:5006。另含 AVPlayer 拖动卡顿修复。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b147/Legado-xiaohuanxiong-ios26-b147-unsigned.ipa",
+          "size": 22701137,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.59",
           "buildVersion": "146",
           "date": "2026-12-06",
