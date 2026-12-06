@@ -212,6 +212,29 @@ jobs:
 
       # 发布到 Releases：用户可直接在 GitHub 页面下载，不必再取 artifact。
       # continue-on-error 保证发布失败不阻断构建成功与 artifact 交付。
+      - name: 提取本次变更说明（CHANGELOG 首条）
+        if: ${{ inputs.publish_release == 'true' }}
+        run: |
+          set -euo pipefail
+          CH="CHANGELOG.md"
+          if [ ! -f "$CH" ]; then
+            CH="$(find . -maxdepth 3 -name CHANGELOG.md -not -path '*/Vendor/*' | head -1 || true)"
+          fi
+          NOTES=""
+          if [ -n "${CH:-}" ] && [ -f "$CH" ]; then
+            # 取第一个 "## " 标题之后、下一个 "## " 之前的内容（去掉标题行本身）
+            NOTES="$(awk '/^## /{n++; if(n==2) exit} n==1' "$CH" | sed '1d' | sed '/^$/N;/^\n$/D' | head -40 || true)"
+          fi
+          if [ -z "$(printf '%s' "$NOTES" | tr -d '[:space:]')" ]; then
+            NOTES="（本次构建未在 CHANGELOG 中登记独立变更说明）"
+          fi
+          {
+            echo "CHANGELOG_NOTES<<WB_NOTES_EOF"
+            printf '%s\n' "$NOTES"
+            echo "WB_NOTES_EOF"
+          } >> "$GITHUB_ENV"
+          echo "已提取变更说明 $(printf '%s' "$NOTES" | wc -l) 行"
+
       - name: 计算 Release 标签
         if: ${{ inputs.publish_release == 'true' }}
         run: |
@@ -232,12 +255,19 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           name: 熊猫阅读 ${{ env.RELEASE_TAG }} · 未签名 IPA
           body: |
-            ${{ inputs.ipa_name }}
+            ## 本次变更
+
+            ${{ env.CHANGELOG_NOTES }}
+
+            ## 安装
+
+            `${{ inputs.ipa_name }}`
 
             ⚠️ 未签名包，iOS 不能直接点击安装，请用 Sideloadly / AltStore 侧载。
 
             - Bundle ID: com.epiboly.legado
             - 编译: Xcode 27 / generic iOS / arm64
+            - 部署目标: iOS 26.0
             - 来源: Actions run ${{ github.run_id }}
           files: ${{ env.IPA_PATH }}
           prerelease: true

@@ -1,6 +1,12 @@
 {
   "images": [
-    { "filename": "profile-reading-header.png", "idiom": "universal" }
+    {
+      "filename": "profile-reading-header.jpg",
+      "idiom": "universal"
+    }
   ],
-  "info": { "author": "xcode", "version": 1 }
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
 }

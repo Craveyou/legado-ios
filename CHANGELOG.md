@@ -4,6 +4,18 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.58（2026-12-06）· build 145
+
+- **素材压缩（体积优化第一步）**：三张按设计稿原尺寸直接塞进 Assets 的图改为按实际显示尺寸裁切 ——
+  - `ProfileHeader` 1774×887 / 1598.6KB → **1290×645 JPEG q4 / 44.1KB**（430pt 宽 @3x 精确匹配；上方本就有黑色遮罩）
+  - `BookshelfEmptyArtwork` 1536×1024 / 1339.5KB → **504×336 PNG / 141.2KB**（168×112pt @3x）
+  - `BrandIcon` 1024×1024 / 1262.0KB → **240×240 PNG / 74.1KB**（80pt @3x；此前用 1024 图只为画 58/80pt 图标）
+  - 资源源体积 **5699.6KB → 1759.0KB**，省 **3.85MB**
+- **`AppIcon-1024` 刻意不动**：Xcode 会按槽位缩放，包内各档位合计仅 0.07MB，原图不进 `Assets.car` —— 压它对 IPA 零收益，只增图标色带风险。
+- 代码零改动：全部用资源名引用（`Image("ProfileHeader")` 等），仅 `ProfileHeader.imageset/Contents.json` 的 `filename` 同步为 `.jpg`。
+- 实际显示尺寸下逐张比对（430×215 / 336×224 / 240 并排）：无块状、无色带、边缘锐度无损失。
+- 原图备份：`backups/assets-original-20261206/`。
+
 ## 0.2.57（2026-12-06）· build 144
 
 - **API 升级 P6**：清除最后一批语义化薄封装 —— 20 处 `ReadingLabeledContent` → 原生 `LabeledContent`、5 处 `ReadingTextField` → `TextField(_:text:axis:)`、12 处单行 helper（`readingScrollContentBackgroundHidden` / `readingScrollDismissesKeyboard` / `readingTabBarBackground` / `readingTabBarHidden` / `readingHomeIndicatorHidden` / `readingPresentationDetents` / `readingPresentationDragIndicator`）→ 直接写原生修饰符，并删除 `ReadingSheetDetent` 枚举。
