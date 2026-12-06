@@ -12,8 +12,7 @@ protocol LNLibrarySource: Sendable {
     func list(at path: String) async throws -> [LNNode]
     /// 跳过 stale-while-revalidate，直接拿真实数据。章节扫描必须走这个——
     /// 章节数组要求全量准确（nextChapter 纯内存下标，旧快照少一章会让章末「下一章」消失）。
-    /// 默认实现等同 list（本地源无 SWR 层）。
-    func listFresh(at path: String) async throws -> [LNNode] { try await list(at: path) }
+    func listFresh(at path: String) async throws -> [LNNode]
     /// 取文件本地 URL；本地直接返回磁盘 URL，NAS 下载到缓存后返回
     func localURL(for path: String) async throws -> URL
     /// 判断文件是否存在（用于媒体渲染前的检查）
@@ -24,7 +23,13 @@ protocol LNLibrarySource: Sendable {
     /// 不用先把几百 MB 的文件下载完才开始播）。本地源返回 file URL + 空 headers；
     /// 链路不支持流式（如纯 SMB）返回 nil，调用方回退 localURL 整文件下载。
     func streamingVideo(for path: String) async throws -> (URL, [String: String])?
-    /// 强制失效该源的目录缓存（下拉刷新 / 删除后用）。本地源无缓存可失效，默认空实现。
+    /// 强制失效该源的目录缓存（下拉刷新 / 删除后用）。
+    func invalidateListCache() async
+}
+
+extension LNLibrarySource {
+    /// listFresh 默认等同 list（本地源无 SWR 层）；目录缓存默认空操作。
+    func listFresh(at path: String) async throws -> [LNNode] { try await list(at: path) }
     func invalidateListCache() async {}
 }
 
