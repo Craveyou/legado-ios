@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.58",
+          "buildVersion": "145",
+          "date": "2026-12-06",
+          "localizedDescription": "b145：P1（体积优化）—— 三张素材按实际显示尺寸重制：ProfileHeader 1290×645 JPEG 44.1KB、书架空态 504×336 PNG 141.2KB、BrandIcon 240×240 PNG 74.1KB；Release IPA 24.22→21.62MB（−2.60MB）。另含 probeStream 探测判据收紧与探测超时下调。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b145/Legado-xiaohuanxiong-ios26-b145-unsigned.ipa",
+          "size": 22674834,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.57",
           "buildVersion": "144",
           "date": "2026-12-05",
