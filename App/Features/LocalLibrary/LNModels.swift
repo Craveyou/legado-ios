@@ -57,7 +57,7 @@ enum LNCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
 }
 
 /// 统一条目：本地 FileManager 与 NAS FeiniuNASService 都归一成这个结构。
-struct LNNode: Identifiable, Hashable, Sendable {
+struct LNNode: Identifiable, Hashable, Sendable, Codable {
     var id: String { path }
     /// 相对根的路径（"/" 分隔），本地与 NAS 都用它做导航
     let path: String

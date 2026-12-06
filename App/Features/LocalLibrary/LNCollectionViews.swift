@@ -299,7 +299,7 @@ struct LNRecordDestination: View {
             let allChapters = try await LNScanner.chapters(
                 at: record.bookPath, bookName: record.bookTitle,
                 category: category,
-                loadChildren: { try await source.list(at: $0.path) })
+                loadChildren: { try await source.listFresh(at: $0.path) })
             guard !allChapters.isEmpty, let chapter = allChapters.first(where: { $0.path == record.chapterPath }) ?? allChapters.first else {
                 errorMessage = "「\(record.bookTitle)」没有可读的章节了。"
                 return

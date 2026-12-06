@@ -1,4 +1,6 @@
 import Foundation
+import SQLite3
+import CryptoKit
 
 /// 本地 / NAS 共用的数据源协议。UI 只依赖它，因此两类页面显示效果天然一致。
 protocol LNLibrarySource: Sendable {
@@ -8,6 +10,10 @@ protocol LNLibrarySource: Sendable {
     func categoryRoot(_ category: LNCategory) -> String
     /// 列出某目录下的条目（path 为相对根路径，""/"/" 表示根）
     func list(at path: String) async throws -> [LNNode]
+    /// 跳过 stale-while-revalidate，直接拿真实数据。章节扫描必须走这个——
+    /// 章节数组要求全量准确（nextChapter 纯内存下标，旧快照少一章会让章末「下一章」消失）。
+    /// 默认实现等同 list（本地源无 SWR 层）。
+    func listFresh(at path: String) async throws -> [LNNode] { try await list(at: path) }
     /// 取文件本地 URL；本地直接返回磁盘 URL，NAS 下载到缓存后返回
     func localURL(for path: String) async throws -> URL
     /// 判断文件是否存在（用于媒体渲染前的检查）
@@ -18,6 +24,8 @@ protocol LNLibrarySource: Sendable {
     /// 不用先把几百 MB 的文件下载完才开始播）。本地源返回 file URL + 空 headers；
     /// 链路不支持流式（如纯 SMB）返回 nil，调用方回退 localURL 整文件下载。
     func streamingVideo(for path: String) async throws -> (URL, [String: String])?
+    /// 强制失效该源的目录缓存（下拉刷新 / 删除后用）。本地源无缓存可失效，默认空实现。
+    func invalidateListCache() async {}
 }
 
 // MARK: - 本地文件源
@@ -101,11 +109,57 @@ struct LNNASSource: LNLibrarySource {
 
     func list(at path: String) async throws -> [LNNode] {
         let full = fullPath(path)
+        let key = mapKey(path)
+
+        // P6-L1：本地磁盘索引（stale-while-revalidate）。
+        // 磁盘上有该目录的快照（且 bypass 窗口外）→ 立即返回旧值秒开，
+        // 同时后台发起真实请求刷新写回。下拉刷新走 invalidateListCache 的 10s
+        // bypass 窗口，不会被旧值顶替。
+        if LNListingIndex.shared.canServeStale(rootID: rootID),
+           let stale = LNListingIndex.shared.get(rootID: rootID, path: key) {
+            Task.detached(priority: .utility) { [self] in
+                if let entries = try? await FeiniuNASService.list(connection, path: full) {
+                    let nodes = entries.map { e in
+                        LNNode(path: self.join(path, e.name), name: e.name,
+                               isDirectory: e.isDirectory, size: e.size)
+                    }
+                    LNListingIndex.shared.put(rootID: self.rootID, path: key, nodes: nodes)
+                }
+            }
+            return stale
+        }
+
         let entries = try await FeiniuNASService.list(connection, path: full)
-        return entries.map { e in
+        let nodes = entries.map { e in
             LNNode(path: join(path, e.name), name: e.name,
                    isDirectory: e.isDirectory, size: e.size)
         }
+        LNListingIndex.shared.put(rootID: rootID, path: key, nodes: nodes)
+        return nodes
+    }
+
+    /// listFresh：绕过磁盘索引的 SWR 层，直接真实请求（结果仍写回索引）
+    func listFresh(at path: String) async throws -> [LNNode] {
+        let full = fullPath(path)
+        let entries = try await FeiniuNASService.list(connection, path: full)
+        let nodes = entries.map { e in
+            LNNode(path: join(path, e.name), name: e.name,
+                   isDirectory: e.isDirectory, size: e.size)
+        }
+        LNListingIndex.shared.put(rootID: rootID, path: mapKey(path), nodes: nodes)
+        return nodes
+    }
+
+    /// L1 索引键：rootID（含连接与分类根）+ 相对路径，天然按连接/分类隔离
+    private func mapKey(_ path: String) -> String {
+        let rel = path.isEmpty || path == "/" ? "/" : path
+        return rootID + "|" + rel
+    }
+
+    /// P6-L1 失效：内存缓存全清 + 磁盘索引进入 10s bypass（随后的真实请求会重写索引）
+    func invalidateListCache() async {
+        FeiniuNASService.invalidateListCache()
+        LNListingIndex.shared.invalidate(rootID: rootID)
     }
 
     func localURL(for path: String) async throws -> URL {
@@ -139,6 +193,8 @@ struct LNNASSource: LNLibrarySource {
         let entries = try await FeiniuNASService.list(connection, path: parent)
         let entry = entries.first(where: { $0.name == name })
         try await FeiniuNASService.remove(connection, path: full, isDirectory: entry?.isDirectory ?? false)
+        // P6-L1：磁盘索引前缀失效（该路径及所有子目录的快照一并删除）
+        LNListingIndex.shared.invalidate(rootID: rootID, pathPrefix: mapKey(path))
     }
 
     private func fullPath(_ path: String) -> String {
@@ -165,5 +221,148 @@ enum LNError: LocalizedError {
         case .unsupported(let e): return "不支持的格式：\(e)"
         case .outsideLibrary(let p): return "不能删除书库之外的文件：\(p)"
         }
+    }
+}
+
+// MARK: - P6-L1 本地磁盘索引
+
+/// 目录列表的 SQLite KV 存储（每 root 一个库文件）。用系统 libsqlite3，不引第三方。
+final class LNSQLiteIndex: @unchecked Sendable {
+    private var db: OpaquePointer?
+    private let lock = NSLock()
+
+    static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    init?(fileURL: URL) {
+        var handle: OpaquePointer?
+        guard sqlite3_open(fileURL.path, &handle) == SQLITE_OK else {
+            sqlite3_close(handle)
+            return nil
+        }
+        db = handle
+        let ddl = """
+        CREATE TABLE IF NOT EXISTS dir (
+            path TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            updated REAL NOT NULL
+        );
+        """
+        if sqlite3_exec(db, ddl, nil, nil, nil) != SQLITE_OK {
+            sqlite3_close(db)
+            db = nil
+        }
+    }
+
+    deinit {
+        if let db { sqlite3_close(db) }
+    }
+
+    /// 返回 (快照, 写入时间)；过期（超 maxAge）按不存在处理
+    func get(_ path: String, maxAge: TimeInterval) -> (nodes: [LNNode], updated: Date)? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db else { return nil }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT payload, updated FROM dir WHERE path = ?1;", -1, &stmt, nil) == SQLITE_OK,
+              sqlite3_bind_text(stmt, 1, path, -1, Self.transient) == SQLITE_OK,
+              sqlite3_step(stmt) == SQLITE_ROW,
+              let cText = sqlite3_column_text(stmt, 0) else { return nil }
+        let payload = String(cString: cText)
+        let updated = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 1))
+        guard Date().timeIntervalSince(updated) < maxAge,
+              let data = payload.data(using: .utf8),
+              let nodes = try? JSONDecoder().decode([LNNode].self, from: data) else { return nil }
+        return (nodes, updated)
+    }
+
+    func put(_ path: String, nodes: [LNNode]) {
+        guard let data = try? JSONEncoder().encode(nodes),
+              let payload = String(data: data, encoding: .utf8) else { return }
+        lock.lock(); defer { lock.unlock() }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard let db,
+              sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO dir (path, payload, updated) VALUES (?1, ?2, ?3);", -1, &stmt, nil) == SQLITE_OK else { return }
+        sqlite3_bind_text(stmt, 1, path, -1, Self.transient)
+        sqlite3_bind_text(stmt, 2, payload, -1, Self.transient)
+        sqlite3_bind_double(stmt, 3, Date().timeIntervalSince1970)
+        sqlite3_step(stmt)
+    }
+
+    /// 前缀失效：该路径及全部子目录的快照删除
+    func invalidate(prefix: String) {
+        lock.lock(); defer { lock.unlock() }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard let db,
+              sqlite3_prepare_v2(db, "DELETE FROM dir WHERE path LIKE ?1 || '%';", -1, &stmt, nil) == SQLITE_OK else { return }
+        sqlite3_bind_text(stmt, 1, prefix, -1, Self.transient)
+        sqlite3_step(stmt)
+    }
+}
+
+/// 磁盘索引管理器：按 rootID 分库（连接/分类天然隔离）+ 下拉刷新 bypass 窗口。
+/// SWR 语义：磁盘有快照 → 立即返回旧值 + 后台刷新写回；bypass 窗口内直接走真实请求。
+final class LNListingIndex: @unchecked Sendable {
+    static let shared = LNListingIndex()
+    /// 快照最长可信期：超过 7 天的旧值不服务（避免断网半年后展示远古列表）
+    static let maxAge: TimeInterval = 7 * 86400
+    /// 下拉刷新后的真实请求窗口：期间 SWR 不接管
+    static let bypassWindow: TimeInterval = 10
+
+    private let lock = NSLock()
+    private var dbs: [String: LNSQLiteIndex] = [:]
+    private var bypassUntil: [String: Date] = [:]
+
+    func canServeStale(rootID: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let until = bypassUntil[rootID], Date() < until { return false }
+        return true
+    }
+
+    func get(rootID: String, path: String) -> [LNNode]? {
+        db(for: rootID)?.get(path, maxAge: Self.maxAge)?.nodes
+    }
+
+    func put(rootID: String, path: String, nodes: [LNNode]) {
+        db(for: rootID)?.put(path, nodes: nodes)
+    }
+
+    /// 失效：进入 bypass 窗口；pathPrefix 为 nil 时清整个 root 的索引
+    func invalidate(rootID: String, pathPrefix: String? = nil) {
+        lock.lock()
+        bypassUntil[rootID] = Date().addingTimeInterval(Self.bypassWindow)
+        let target = dbs[rootID]
+        lock.unlock()
+        if let pathPrefix {
+            target?.invalidate(prefix: pathPrefix)
+        } else {
+            // 整库重建：以 rootID 前缀逐条删（LIKE rootID 只会命中本库自己的 key）
+            target?.invalidate(prefix: rootID)
+        }
+    }
+
+    /// 失效指定连接名下的所有库（删除 NAS 连接时用）
+    func invalidateAll(connID: String) {
+        lock.lock(); defer { lock.unlock() }
+        for (rootID, db) in dbs where rootID.contains(connID) {
+            bypassUntil[rootID] = Date().addingTimeInterval(Self.bypassWindow)
+            db.invalidate(prefix: rootID)
+        }
+    }
+
+    private func db(for rootID: String) -> LNSQLiteIndex? {
+        lock.lock(); defer { lock.unlock() }
+        if let hit = dbs[rootID] { return hit }
+        let manager = FileManager.default
+        let dir = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ln-index", isDirectory: true)
+        try? manager.createDirectory(at: dir, withIntermediateDirectories: true)
+        // 文件名用 rootID 的稳定哈希（hashValue 每次启动随机，不能用）
+        let digest = SHA256.hash(data: Data(rootID.utf8))
+        let name = digest.map { String(format: "%02x", $0) }.joined().prefix(16)
+        guard let db = LNSQLiteIndex(fileURL: dir.appendingPathComponent("idx-\(name).sqlite")) else { return nil }
+        dbs[rootID] = db
+        return db
     }
 }

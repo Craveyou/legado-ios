@@ -136,6 +136,8 @@ struct LNCategoryGrid: View {
     }
 
     private func loadCounts(force: Bool = false) async {
+        // P6-L1：下拉刷新时失效 source 层缓存（含磁盘索引 bypass 窗口），保证拿到最新
+        if force { await source.invalidateListCache() }
         let key = LNScanCache.countsKey(source)
         // b111：缓存命中就先显示数量，60 秒内不再逐类重扫
         if !force, let cached = LNScanCache.shared.counts(key) {
@@ -454,6 +456,8 @@ struct LNMovieListView: View {
     }
 
     private func load(force: Bool = false) async {
+        // P6-L1：下拉刷新时失效 source 层缓存，保证拿到最新
+        if force { await source.invalidateListCache() }
         let key = LNScanCache.moviesKey(source)
         // b111：整屏快照命中就秒开（含封面、比例、大小、时长），60 秒内不重扫
         if !force, let snapshot = LNScanCache.shared.movieScan(key) {
@@ -839,6 +843,8 @@ struct LNBookListView: View {
     }
 
     private func load(force: Bool = false) async {
+        // P6-L1：下拉刷新时失效 source 层缓存，保证拿到最新
+        if force { await source.invalidateListCache() }
         let key = LNScanCache.booksKey(source, category)
         // b111：先用上次结果秒开；60 秒内不重复扫（下拉刷新 / 删除后强制）
         if !force, let cached = LNScanCache.shared.books(key) {
@@ -982,7 +988,7 @@ struct LNChapterListView: View {
                 chapters = (try? await LNScanner.chapters(
                     at: book.path, bookName: book.title,
                     category: book.category,
-                    loadChildren: { try await source.list(at: $0.path) })) ?? []
+                    loadChildren: { try await source.listFresh(at: $0.path) })) ?? []
             } else {
                 chapters = book.chapters
             }
