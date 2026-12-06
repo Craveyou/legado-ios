@@ -109,6 +109,82 @@ enum LNScanner {
         return LNNaturalSort.sorted(result) { $0.title }
     }
 
+    /// L2：列书并发上限——本地/内网 8，外网 4（按 445 探测判定，结果有 5s 缓存；
+    /// 外网并发过高会被服务器限流，内网提高并发可再压首屏时间）。
+    static func recommendedConcurrency(for source: any LNLibrarySource) async -> Int {
+        guard let nas = source as? LNNASSource else { return 8 }
+        let lan = await NASNetwork.canReachSMB(host: nas.connection.smbHost, port: nas.connection.smbPort)
+        return lan ? 8 : 4
+    }
+
+    // MARK: - L0（P5）：列书只列一层，章节进书时才扫
+
+    /// 列书阶段只对每个书目录做**一次** loadChildren，用第一层 children 判定
+    /// 是否为有效书，产出**空章节的书壳**；章节由章节列表页/继续阅读进书时全量扫。
+    /// 收益：漫画 4 层深的书从「每书 1+N 个目录请求」降到「每书 1 个」，首屏请求数量级下降。
+    ///
+    /// ★ 红线：只延迟「列书时预扫章节」，进书后的章节扫描仍是**全量**——
+    /// `nextChapter`（LNReaderView）纯内存下标，懒加载会让章末「下一章」静默消失。
+    static func bookShells(in nodes: [LNNode], category: LNCategory,
+                           loadChildren: @Sendable @escaping (LNNode) async throws -> [LNNode],
+                           concurrency: Int = 4) async throws -> [LNBook] {
+        let folders = nodes.filter { $0.isDirectory }
+        let shells: [LNBook?] = try await mapConcurrent(folders, limit: concurrency) { folder in
+            let children = try await loadChildren(folder)
+            guard isBookFolder(category: category, children: children) else { return nil }
+            return LNBook(path: folder.path, title: folder.name,
+                          category: category, chapters: [])
+        }
+        var result = shells.compactMap { $0 }
+
+        // 短剧单视频文件剧：单章零成本直接构造，直播入口（chapters.count == 1）依赖它
+        if category == .shortDrama {
+            for video in nodes.filter({ isVideo($0) }) {
+                let title = (video.name as NSString).deletingPathExtension
+                let chapter = LNChapter(path: video.path, name: title,
+                                        kind: .video, groupName: nil)
+                result.append(LNBook(path: video.path, title: title,
+                                     category: category, chapters: [chapter]))
+            }
+        }
+        return LNNaturalSort.sorted(result) { $0.title }
+    }
+
+    /// 用第一层 children 判定书目录是否有效（与各 scanner 的一层判定规则一致）。
+    private static func isBookFolder(category: LNCategory, children: [LNNode]) -> Bool {
+        switch category {
+        case .movie:
+            return false
+        case .comic:
+            // 图片目录 = 单章漫画；子目录 = 分话；pdf = 每 pdf 一话
+            return children.contains { $0.isDirectory || isImage($0) || isPDF($0) }
+        case .organized:
+            // 子目录 = 章；平铺多文本 = 多章；媒体文件 = 单章
+            return children.contains { $0.isDirectory || isText($0) || isImage($0) || isVideo($0) || isAudio($0) || isPDF($0) }
+        case .shortDrama:
+            // 视频目录/图片剧照包/子目录剧
+            return children.contains { $0.isDirectory || isVideo($0) || isAudio($0) || isImage($0) }
+        }
+    }
+
+    /// 进书后的全量章节扫描（L0 的另一半）：复用原 scanner 的分章规则。
+    /// 章节列表页与继续阅读恢复都必须走这里拿**完整**数组。
+    static func chapters(at bookPath: String, bookName: String, category: LNCategory,
+                         loadChildren: @Sendable @escaping (LNNode) async throws -> [LNNode]) async throws -> [LNChapter] {
+        let folder = LNNode(path: bookPath, name: bookName, isDirectory: true, size: 0)
+        let children = try await loadChildren(folder)
+        switch category {
+        case .comic:
+            return try await comicChapters(in: folder, nodes: children, loadChildren: loadChildren)
+        case .organized:
+            return try await organizedChapters(in: folder, nodes: children, loadChildren: loadChildren)
+        case .shortDrama:
+            return try await dramaChapters(in: folder, nodes: children, loadChildren: loadChildren)
+        case .movie:
+            return []
+        }
+    }
+
     // MARK: 整理：书 → 子目录 = 章；平铺文件 = 单章
 
     private static func organizedChapters(in folder: LNNode, nodes: [LNNode],

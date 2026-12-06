@@ -290,23 +290,27 @@ struct LNRecordDestination: View {
         do {
             let category = LNCategory(rawValue: record.category) ?? .organized
             let nodes = try await source.list(at: source.categoryRoot(category))
-            guard let node = nodes.first(where: { $0.path == record.bookPath }) else {
+            guard nodes.contains(where: { $0.path == record.bookPath }) else {
                 errorMessage = "「\(record.bookTitle)」可能已被删除或移动，无法继续阅读。"
                 return
             }
-            let books = try await LNScanner.books(in: [node], category: category,
-                                                  loadChildren: { node in
-                                                      try await source.list(at: node.path)
-                                                  })
-            guard let book = books.first, let chapter = book.chapters.first(where: { $0.path == record.chapterPath }) ?? book.chapters.first else {
+            // L0：直接扫该书全量章节（不再走 books() 的书壳+章节两段式）。
+            // 红线：这里必须拿到完整数组，否则定位不到上次章/章末「下一章」静默消失。
+            let allChapters = try await LNScanner.chapters(
+                at: record.bookPath, bookName: record.bookTitle,
+                category: category,
+                loadChildren: { try await source.list(at: $0.path) })
+            guard !allChapters.isEmpty, let chapter = allChapters.first(where: { $0.path == record.chapterPath }) ?? allChapters.first else {
                 errorMessage = "「\(record.bookTitle)」没有可读的章节了。"
                 return
             }
+            let book = LNBook(path: record.bookPath, title: record.bookTitle,
+                              category: category, chapters: allChapters)
             // 与章节列表一致：先写共享 current 再呈现，防止残留旧章被 displayChapter 优先采用
             nav.current = chapter
             restoredBook = book
             restoredChapter = chapter
-            chapters = book.chapters
+            chapters = allChapters
         } catch {
             errorMessage = error.localizedDescription
         }

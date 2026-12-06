@@ -151,10 +151,13 @@ struct LNCategoryGrid: View {
                 next[cat] = nodes.filter { LNScanner.isVideo($0) }.count
                 continue
             }
-            let books = try? await LNScanner.books(in: nodes, category: cat,
-                                                    loadChildren: { node in
-                                                        try await source.list(at: node.path)
-                                                    })
+            // L0：数量统计只需要书壳（每书一次一层 list），不再多层下钻扫章节
+            let concurrency = await LNScanner.recommendedConcurrency(for: source)
+            let books = try? await LNScanner.bookShells(in: nodes, category: cat,
+                                                        loadChildren: { node in
+                                                            try await source.list(at: node.path)
+                                                        },
+                                                        concurrency: concurrency)
             next[cat] = books?.count ?? 0
         }
         counts = next
@@ -807,7 +810,8 @@ struct LNBookListView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(book.title).foregroundStyle(.primary)
-                Text("\(book.chapters.count) 章")
+                // L0：书壳模式下章节未扫，进书后才有数
+                Text(book.chapters.isEmpty ? "章节在打开后加载" : "\(book.chapters.count) 章")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -839,14 +843,18 @@ struct LNBookListView: View {
         // b111：先用上次结果秒开；60 秒内不重复扫（下拉刷新 / 删除后强制）
         if !force, let cached = LNScanCache.shared.books(key) {
             if books.isEmpty { books = cached }
-            if LNScanCache.shared.isBooksFresh(key) { return }
+            if LNScanCache.shared.isBooksFresh(key, category: category) { return }
         }
         do {
             let nodes = try await source.list(at: source.categoryRoot(category))
-            let scanned = try await LNScanner.books(in: nodes, category: category,
-                                                    loadChildren: { node in
-                                                        try await source.list(at: node.path)
-                                                    })
+            // L0：只列一层出书壳，首屏请求数从「每书 1+N 层」降到「每书 1 层」；
+            // 章节在进书时才扫（LNChapterListView / 继续阅读恢复）
+            let concurrency = await LNScanner.recommendedConcurrency(for: source)
+            let scanned = try await LNScanner.bookShells(in: nodes, category: category,
+                                                         loadChildren: { node in
+                                                             try await source.list(at: node.path)
+                                                         },
+                                                         concurrency: concurrency)
             books = scanned
             LNScanCache.shared.storeBooks(scanned, key: key)
             errorMessage = nil
@@ -967,7 +975,18 @@ struct LNChapterListView: View {
                 }
             }
         }
-        .task { chapters = book.chapters }
+        .task {
+            if book.chapters.isEmpty {
+                // L0：列书阶段不再预扫章节，进书时**全量**扫（红线：懒加载会让
+                // nextChapter 的章末「下一章」静默消失，所以这里必须完整数组）
+                chapters = (try? await LNScanner.chapters(
+                    at: book.path, bookName: book.title,
+                    category: book.category,
+                    loadChildren: { try await source.list(at: $0.path) })) ?? []
+            } else {
+                chapters = book.chapters
+            }
+        }
         // b137：延迟压到 50ms（试验档）
         .task {
             guard !toolbarReady else { return }

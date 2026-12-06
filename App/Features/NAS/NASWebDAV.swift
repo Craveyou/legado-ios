@@ -602,16 +602,46 @@ enum FeiniuWebDAV {
         guard !connection.webdavHost.isEmpty || !(host ?? "").isEmpty else { return nil }
         let candidates = streamCandidatePaths(connection, path: path)
         guard !candidates.isEmpty else { return nil }
-        // 上次命中的候选优先（局域网/WAN 都稳），miss 再全量探测
-        if let cached = streamStyleCache.get(connection), candidates.indices.contains(cached),
-           let hit = await probeSingleStream(connection, path: candidates[cached], host: host) {
-            return hit
+
+        // ★ 内网直连（host 覆盖）时端点不能沿用外网配置：播放器（AVPlayer/FFmpeg）
+        // 的网络栈**不吃 App 的 TOFU 信任**，自签 https URL 会被系统拒载——
+        // b147 的回归就是探测（App 内 session）成功而播放（播放器 session）一直加载。
+        // 所以内网直连一律优先明文 http:5005（播放器对 http 无校验），自签 https 兜底；
+        // 命中的端点记到该 host 名下（EndpointStore 键带 host），下次直接用。
+        let endpointSequence: [FeiniuWebDAVEndpoint?]
+        if let host {
+            var sequence: [FeiniuWebDAVEndpoint?] = []
+            if let stored = FeiniuEndpointStore.endpoint(for: connection, host: host) {
+                sequence.append(stored)
+            }
+            sequence.append(FeiniuWebDAVEndpoint(scheme: "http", port: 5005))
+            sequence.append(FeiniuWebDAVEndpoint(scheme: "https", port: 5006))
+            endpointSequence = sequence
+        } else {
+            endpointSequence = [nil]   // 外网：沿用 makeRequest 默认解析（配置/端点记忆）
         }
-        guard let (index, result) = await firstWorkingStream(connection, candidates: candidates, host: host) else {
-            return nil
+
+        for endpoint in endpointSequence {
+            // 上次命中的候选优先，miss 再全量并行探测
+            if let cached = streamStyleCache.get(connection), candidates.indices.contains(cached),
+               let hit = await probeSingleStream(connection, path: candidates[cached],
+                                                 host: host, endpoint: endpoint) {
+                rememberEndpoint(endpoint)
+                return hit
+            }
+            if let (index, result) = await firstWorkingStream(connection, candidates: candidates,
+                                                              host: host, endpoint: endpoint) {
+                streamStyleCache.set(connection, index)
+                rememberEndpoint(endpoint)
+                return result
+            }
         }
-        streamStyleCache.set(connection, index)
-        return result
+        return nil
+
+        func rememberEndpoint(_ endpoint: FeiniuWebDAVEndpoint?) {
+            guard let host, let endpoint else { return }
+            FeiniuEndpointStore.store(endpoint, for: connection, host: host)
+        }
     }
 
     /// 候选路径：优先用共享根映射得到的精确路径，其余历史变体作为兜底。
@@ -634,10 +664,12 @@ enum FeiniuWebDAV {
 
     /// 并行探测全部候选，第一个命中（206 + Content-Range）的胜出
     private static func firstWorkingStream(_ connection: FeiniuConnection, candidates: [String],
-                                           host: String? = nil) async -> (Int, (URL, [String: String]))? {
+                                           host: String? = nil,
+                                           endpoint: FeiniuWebDAVEndpoint? = nil) async -> (Int, (URL, [String: String]))? {
         await withTaskGroup(of: (Int, URL, [String: String])?.self) { group in
             for (index, candidate) in candidates.enumerated() {
-                guard let request = try? makeRequest(connection, method: "GET", path: candidate, host: host),
+                guard let request = try? makeRequest(connection, method: "GET", path: candidate,
+                                                     endpoint: endpoint, host: host),
                       let url = request.url,
                       let auth = request.value(forHTTPHeaderField: "Authorization") else { continue }
                 group.addTask {
@@ -658,8 +690,10 @@ enum FeiniuWebDAV {
     }
 
     private static func probeSingleStream(_ connection: FeiniuConnection, path: String,
-                                          host: String? = nil) async -> (URL, [String: String])? {
-        guard let request = try? makeRequest(connection, method: "GET", path: path, host: host),
+                                          host: String? = nil,
+                                          endpoint: FeiniuWebDAVEndpoint? = nil) async -> (URL, [String: String])? {
+        guard let request = try? makeRequest(connection, method: "GET", path: path,
+                                             endpoint: endpoint, host: host),
               let url = request.url,
               let auth = request.value(forHTTPHeaderField: "Authorization") else { return nil }
         guard await probeStream(url, connection: connection) else { return nil }

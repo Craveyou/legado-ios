@@ -387,8 +387,17 @@ struct LNMovieScan {
 @MainActor
 final class LNScanCache {
     static let shared = LNScanCache()
-    /// 自动重扫的最小间隔（下拉刷新不受此限制）
-    static let ttl: TimeInterval = 60
+    /// 自动重扫的基础间隔（下拉刷新不受此限制）。
+    /// L2 分级（P5）：电影/短剧内容相对静态给 5 分钟；漫画/整理常在更新给 2 分钟。
+    static let ttl: TimeInterval = 120
+
+    /// 按类别分级的新鲜期。key 含类别上下文的缓存用这个，而不是统一 ttl。
+    static func ttl(for category: LNCategory) -> TimeInterval {
+        switch category {
+        case .movie, .shortDrama: return 300
+        case .comic, .organized: return 120
+        }
+    }
 
     private struct Entry<T> {
         var value: T
@@ -402,7 +411,9 @@ final class LNScanCache {
     // MARK: 书列表
 
     func books(_ key: String) -> [LNBook]? { bookEntries[key]?.value }
-    func isBooksFresh(_ key: String) -> Bool { isFresh(bookEntries[key]?.time) }
+    func isBooksFresh(_ key: String, category: LNCategory) -> Bool {
+        isFresh(bookEntries[key]?.time, ttl: Self.ttl(for: category))
+    }
     func storeBooks(_ value: [LNBook], key: String) {
         bookEntries[key] = Entry(value: value, time: Date())
     }
@@ -411,7 +422,7 @@ final class LNScanCache {
     // MARK: 电影
 
     func movieScan(_ key: String) -> LNMovieScan? { movieEntries[key]?.value }
-    func isMoviesFresh(_ key: String) -> Bool { isFresh(movieEntries[key]?.time) }
+    func isMoviesFresh(_ key: String) -> Bool { isFresh(movieEntries[key]?.time, ttl: Self.ttl(for: .movie)) }
     func storeMovieScan(_ value: LNMovieScan, key: String) {
         movieEntries[key] = Entry(value: value, time: Date())
     }
@@ -420,7 +431,8 @@ final class LNScanCache {
     // MARK: 分类数量
 
     func counts(_ key: String) -> [LNCategory: Int]? { countEntries[key]?.value }
-    func isCountsFresh(_ key: String) -> Bool { isFresh(countEntries[key]?.time) }
+    /// counts 是四类合一的快照：按最短新鲜期（漫画/整理 120s）判定
+    func isCountsFresh(_ key: String) -> Bool { isFresh(countEntries[key]?.time, ttl: Self.ttl) }
     func storeCounts(_ value: [LNCategory: Int], key: String) {
         countEntries[key] = Entry(value: value, time: Date())
     }
@@ -432,7 +444,7 @@ final class LNScanCache {
         countEntries.removeAll()
     }
 
-    private func isFresh(_ time: Date?) -> Bool {
+    private func isFresh(_ time: Date?, ttl: TimeInterval = Self.ttl) -> Bool {
         guard let time else { return false }
         return Date().timeIntervalSince(time) < Self.ttl
     }
