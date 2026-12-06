@@ -32,6 +32,16 @@ struct LNVideoView: View {
     @State private var box = LNKSPlayerBox()
     /// 全屏 ↔ 内嵌的进度/播放状态同步（全屏是独立播放实例）
     @State private var sync = LNPlayerSyncBox()
+
+    /// P2a 引擎选择：`ks`（KSPlayer，默认）/ `av`（AVPlayer）。
+    /// 用 AppStorage 而不是塞进 ApplicationSettings，是为了让这个开关能独立回退，
+    /// 不牵动设置模型与迁移逻辑。
+    @AppStorage("ln.playbackEngine") private var engineRaw = "ks"
+    /// AVPlayer 实例与它的观察盒子（只在 av 引擎下非空）
+    @State private var avBox = LNAVPlayerBox()
+    @State private var avPlayer: AVPlayer?
+
+    private var usesAVPlayer: Bool { engineRaw == "av" }
     @State private var url: URL?
     @State private var options: KSOptions?
     @State private var duration: Double?
@@ -68,7 +78,13 @@ struct LNVideoView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            if let url, let options {
+            if usesAVPlayer, let avPlayer, !showFullscreen {
+                // 全屏时不保留内嵌这一份：同一个 AVPlayer 挂两个 view controller
+                // 会有两套输出，容易黑屏或抢控制条
+                LNAVPlayerSurface(player: avPlayer)
+                    .modifier(LNPlayerSizing(height: playerHeight))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else if let url, let options {
                 LNKSPlayerHost(box: box, url: url, options: options,
                                autoFullscreenOnPlay: shouldAutoFullscreen,
                                resumeTime: resumeSeconds,
@@ -127,6 +143,27 @@ struct LNVideoView: View {
                 }
             }
             box.onRequestFullscreen = { requestFullscreen() }
+
+            // AV 引擎的回调（与上面 KSPlayer 的一一对应，走同一套落盘/错误处理）
+            avBox.onDuration = { total in
+                if duration != total { duration = total }
+            }
+            avBox.onProgress = { current, total in
+                guard total > 0, current > 0 else { return }
+                let bucket = (current / 5).rounded(.down) * 5
+                if bucket > lastPersistedBucket + 4.9 {
+                    lastPersistedBucket = bucket
+                    LNReadingTracker.savePlayback(source: source, path: item.path,
+                                                  seconds: current)
+                }
+            }
+            avBox.onFinished = {
+                LNReadingTracker.clearPlayback(source: source, path: item.path)
+            }
+            avBox.onFailed = { message in
+                handlePlaybackError(NSError(domain: "LNAVPlayer", code: -1,
+                                            userInfo: [NSLocalizedDescriptionKey: message]))
+            }
         }
         .fullScreenCover(isPresented: $showFullscreen, onDismiss: {
             // 退出全屏：把全屏里的进度/播放状态写回内嵌实例，再续播
@@ -148,7 +185,27 @@ struct LNVideoView: View {
             // 滚动位置拉回视频处（章尾），避免阅读页回到章首
             onFullscreenEnd?()
         }) {
-            if let url, let options {
+            if usesAVPlayer, let avPlayer {
+                // AV 模式全屏：同一 player 换个大容器，不需要「独立实例 + 进度写回」
+                ZStack(alignment: .topTrailing) {
+                    Color.black.ignoresSafeArea()
+                    LNAVPlayerSurface(player: avPlayer)
+                        .ignoresSafeArea()
+                    Button {
+                        showFullscreen = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Color.black.opacity(0.45), in: Circle())
+                    }
+                    .padding(.top, 10)
+                    .padding(.trailing, 16)
+                    .accessibilityLabel("退出全屏")
+                }
+                .statusBar(hidden: true)
+            } else if let url, let options {
                 LNKSPlayerFullscreen(box: box, url: url, options: options,
                                      startTime: sync.time, autoplay: sync.wasPlaying,
                                      sync: sync, title: item.fileName)
@@ -162,6 +219,13 @@ struct LNVideoView: View {
     /// 交接依赖 UIKit 视图重新挂载 + delegate 转移，在 SwiftUI fullScreenCover 里
     /// 实测会断（播放中中心按钮不消失、进度不走、控制条无响应）。
     private func requestFullscreen() {
+        if usesAVPlayer {
+            // AV 模式内外是同一个 player，不暂停、不需要进度写回
+            sync.time = avPlayer?.currentTime().seconds ?? resumeSeconds
+            sync.wasPlaying = (avPlayer?.rate ?? 0) > 0
+            showFullscreen = true
+            return
+        }
         guard let layer = box.view?.playerLayer else { return }
         // 内嵌还没 seek 生效时 currentPlaybackTime 仍是 0，用本机续播位置兜底，
         // 避免「点播放自动全屏」从 0 开始（b96）
@@ -269,10 +333,18 @@ struct LNVideoView: View {
         resumeSeconds = LNReadingTracker.playbackSeconds(source: source, path: item.path) ?? 0
         lastPersistedBucket = (resumeSeconds / 5).rounded(.down) * 5
         sync.time = resumeSeconds
+        if usesAVPlayer {
+            // 认证头从 KSOptions 的 avOptions 取（appendHeader 会同时写这里），
+            // 这样 AV 引擎与 KSPlayer 共用同一份 header 构造逻辑，不用重写一遍
+            let headers = newOptions.avOptions["AVURLAssetHTTPHeaderFieldsKey"] as? [String: String]
+            avPlayer = avBox.load(url: newURL, headers: headers, resume: resumeSeconds)
+        }
         Task { await loadCoverImage(url: newURL, options: newOptions) }
         // 直播模式：播放器就绪后立刻弹全屏并从续播位置自动播放
         if autoPresentFullscreen {
             sync.wasPlaying = true
+            // AV 模式内外是同一个实例，这里直接开播；KSPlayer 侧由全屏实例接手续播
+            if usesAVPlayer { avPlayer?.play() }
             Task { @MainActor in showFullscreen = true }
         }
     }
@@ -841,4 +913,100 @@ private struct LNKSPlayerFullscreen: View {
 
     /// 旋转图标：iOS 16+ 专属符号「屏幕旋转」
     private var rotorSymbol: String { "rectangle.portrait.rotate" }
+}
+
+// MARK: - P2a：AVPlayer 引擎骨架
+
+/// AVPlayer 播放面：直接用系统 `AVPlayerViewController` 承载控制条、拖动、双击。
+/// 本轮**不自绘**控制条 —— 先用原生 UI 验证「能不能播通、起播是否更快」，
+/// 自绘（长按 2x / srt / 与 KSPlayer 一致的样式）留到 P2b。
+struct LNAVPlayerSurface: UIViewControllerRepresentable {
+    let player: AVPlayer
+    var showsControls = true
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.player = player
+        controller.showsPlaybackControls = showsControls
+        controller.videoGravity = .resizeAspect
+        // 画中画沿用 KSPlayer 侧的决定：全屏是 SwiftUI cover，PiP 意义不大，关掉
+        controller.allowsPictureInPicturePlayback = false
+        // 锁屏信息（MPNowPlayingInfoCenter）P2b 统一接管，这里先别让系统自己写
+        controller.updatesNowPlayingInfoCenter = false
+        return controller
+    }
+
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if controller.player !== player { controller.player = player }
+        controller.showsPlaybackControls = showsControls
+    }
+}
+
+/// AVPlayer 生命周期盒子，对应 `LNKSPlayerBox`：只做进度观察、结束通知、失败上报、清理。
+final class LNAVPlayerBox {
+    private(set) var player: AVPlayer?
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var statusObservation: NSKeyValueObservation?
+
+    var onDuration: ((Double) -> Void)?
+    var onProgress: ((Double, Double) -> Void)?
+    var onFinished: (() -> Void)?
+    var onFailed: ((String) -> Void)?
+
+    /// 建播放器并挂观察者。`headers` 走 `AVURLAssetHTTPHeaderFieldsKey` ——
+    /// NAS WebDAV 的 `Authorization` 全靠它，漏了就是 401。
+    @discardableResult
+    func load(url: URL, headers: [String: String]?, resume: Double) -> AVPlayer {
+        detach()
+        let assetOptions: [String: Any]? = headers.map { ["AVURLAssetHTTPHeaderFieldsKey": $0] }
+        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: assetOptions))
+        let player = AVPlayer(playerItem: item)
+        // 缓冲策略与方案 §5.7 一致：等够 8 秒再起播，宁可多等一点也别一开就卡
+        player.automaticallyWaitsToMinimizeStalling = true
+        self.player = player
+
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            guard let self, let item = player.currentItem else { return }
+            let total = item.duration.seconds
+            guard total.isFinite, total > 0 else { return }
+            self.onDuration?(total)
+            self.onProgress?(time.seconds, total)
+        }
+
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in
+            self?.onFinished?()
+        }
+
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            let message = item.error?.localizedDescription ?? "未知播放错误"
+            DispatchQueue.main.async { self?.onFailed?(message) }
+        }
+
+        if resume > 1 {
+            player.seek(to: CMTime(seconds: resume, preferredTimescale: 600),
+                        toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        return player
+    }
+
+    /// 换片/退出时必须调，否则时间观察者会一直持有 player。
+    func detach() {
+        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        statusObservation?.invalidate()
+        statusObservation = nil
+        player?.pause()
+        player = nil
+    }
+
+    deinit { detach() }
 }

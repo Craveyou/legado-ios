@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct OtherSettingsView: View {
     @AppStorage("bookshelfSort") private var bookshelfSort = 0
     @AppStorage("defaultHomePage") private var defaultHomePage = "bookshelf"
+    /// P2a：播放器内核选择。默认仍用 KSPlayer，AVPlayer 作为并存选项逐步验证。
+    @AppStorage("ln.playbackEngine") private var playbackEngine = "ks"
     @State private var settings = ApplicationSettingsStore.shared.settings
     @State private var maintenance: Maintenance?
     @State private var isWorking = false
@@ -27,6 +29,14 @@ struct OtherSettingsView: View {
                 Picker("默认书架排序", selection: $bookshelfSort) {
                     ForEach(BookshelfSort.allCases) { sort in Text(sort.title).tag(sort.rawValue) }
                 }
+            }
+            Section {
+                Picker("播放器内核", selection: $playbackEngine) {
+                    Text("兼容（KSPlayer）").tag("ks")
+                    Text("系统（AVPlayer）").tag("av")
+                }
+            } header: { Text("播放") } footer: {
+                Text("兼容内核支持 mkv / AC-3 等全部格式，是当前默认。系统内核走 AVFoundation，起播更快、更省电，但只支持设备原生能解的封装与音轨（mp4 / mov / H.264 / HEVC / AAC）。切换后重新进入播放页生效。")
             }
             Section("网络与存储") {
                 NavigationLink {
