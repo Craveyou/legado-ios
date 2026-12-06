@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.62",
+          "buildVersion": "149",
+          "date": "2026-12-06",
+          "localizedDescription": "b149：P6 目录本地磁盘索引 —— 目录列表快照落 SQLite（按连接/分类分库），二次进入分类页近 0ms 立即出列表、后台自动刷新；断网也能看上次列表。下拉刷新强制拉最新；删除后快照立即失效；章节扫描始终拿真实数据（章末「下一章」行为不变）。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b149/Legado-xiaohuanxiong-ios26-b149-unsigned.ipa",
+          "size": 22709351,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.61",
           "buildVersion": "148",
           "date": "2026-12-06",
