@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.63",
+          "buildVersion": "150",
+          "date": "2026-12-09",
+          "localizedDescription": "b150：代码结构整理 —— 三个巨型文件拆分（JS 规则引擎 1929 行、阅读页 1783 行、主界面 1548 行），纯文件级切分、逻辑零改动，行为与 b149 一致；另加固 CI 静态检查：新增源码文件若未登记进 Xcode 工程会直接报错。建议真机点一遍阅读页样式面板、目录、全文搜索、书签，以及书库三个 Tab。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b150/Legado-xiaohuanxiong-ios26-b150-unsigned.ipa",
+          "size": 22715430,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.62",
           "buildVersion": "149",
           "date": "2026-12-06",
