@@ -41,8 +41,16 @@
 		F10000000000000000000007 /* AMSMB2 in Frameworks */ = {isa = PBXBuildFile; productRef = F20000000000000000000007 /* AMSMB2 */; };
 		A10000000000000000000001 /* LegadoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* LegadoApp.swift */; };
 		A10000000000000000000002 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* RootTabView.swift */; };
+		R11000000000000000000011 /* BookshelfViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = R12000000000000000000011 /* BookshelfViews.swift */; };
+		R11000000000000000000012 /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = R12000000000000000000012 /* SettingsViews.swift */; };
+		R11000000000000000000013 /* BookmarkViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = R12000000000000000000013 /* BookmarkViews.swift */; };
 		A10000000000000000000006 /* BookLibraryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* BookLibraryModel.swift */; };
 		A10000000000000000000008 /* ReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* ReaderView.swift */; };
+		R11000000000000000000001 /* ReaderView+Chrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = R12000000000000000000001 /* ReaderView+Chrome.swift */; };
+		R11000000000000000000002 /* ReaderView+StyleSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = R12000000000000000000002 /* ReaderView+StyleSheets.swift */; };
+		R11000000000000000000003 /* ReaderView+TOC.swift in Sources */ = {isa = PBXBuildFile; fileRef = R12000000000000000000003 /* ReaderView+TOC.swift */; };
+		R11000000000000000000004 /* ReaderView+ClickActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = R12000000000000000000004 /* ReaderView+ClickActions.swift */; };
+		R11000000000000000000005 /* ReaderView+Bookmarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = R12000000000000000000005 /* ReaderView+Bookmarks.swift */; };
 		A10000000000000000000021 /* ReaderAppearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000028 /* ReaderAppearance.swift */; };
 		A10000000000000000000023 /* ReaderTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002A /* ReaderTextView.swift */; };
 		A10000000000000000000024 /* ReaderSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002B /* ReaderSupport.swift */; };
@@ -75,6 +83,11 @@
 		C10000000000000000000011 /* HTMLRuleEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000011 /* HTMLRuleEvaluator.swift */; };
 		C10000000000000000000013 /* BookRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000013 /* BookRepository.swift */; };
 		C10000000000000000000014 /* JavaScriptRuleEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000014 /* JavaScriptRuleEvaluator.swift */; };
+		R21000000000000000000001 /* JavaScriptRuleRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = R22000000000000000000001 /* JavaScriptRuleRuntime.swift */; };
+		R21000000000000000000002 /* JavaScriptNetworkLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = R22000000000000000000002 /* JavaScriptNetworkLoader.swift */; };
+		R21000000000000000000003 /* JavaScriptRuleEvaluator+Install.swift in Sources */ = {isa = PBXBuildFile; fileRef = R22000000000000000000003 /* JavaScriptRuleEvaluator+Install.swift */; };
+		R21000000000000000000004 /* JavaScriptRuleEvaluator+Context.swift in Sources */ = {isa = PBXBuildFile; fileRef = R22000000000000000000004 /* JavaScriptRuleEvaluator+Context.swift */; };
+		R21000000000000000000005 /* BookSourceRuntimeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = R22000000000000000000005 /* BookSourceRuntimeStore.swift */; };
 		C10000000000000000000018 /* LocalBookService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000018 /* LocalBookService.swift */; };
 		C10000000000000000000019 /* ContentSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000019 /* ContentSanitizer.swift */; };
 		F61000000000000000000001 /* ChapterResegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62000000000000000000001 /* ChapterResegmenter.swift */; };
@@ -156,9 +169,17 @@
 		B20000000000000000000029 /* ReaderScrollView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderScrollView.swift; sourceTree = "<group>"; };
 		A20000000000000000000001 /* LegadoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegadoApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
+		R12000000000000000000011 /* BookshelfViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BookshelfViews.swift"; sourceTree = "<group>"; };
+		R12000000000000000000012 /* SettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsViews.swift"; sourceTree = "<group>"; };
+		R12000000000000000000013 /* BookmarkViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BookmarkViews.swift"; sourceTree = "<group>"; };
 		A20000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000007 /* BookLibraryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookLibraryModel.swift; sourceTree = "<group>"; };
 		A20000000000000000000009 /* ReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderView.swift; sourceTree = "<group>"; };
+		R12000000000000000000001 /* ReaderView+Chrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderView+Chrome.swift"; sourceTree = "<group>"; };
+		R12000000000000000000002 /* ReaderView+StyleSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderView+StyleSheets.swift"; sourceTree = "<group>"; };
+		R12000000000000000000003 /* ReaderView+TOC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderView+TOC.swift"; sourceTree = "<group>"; };
+		R12000000000000000000004 /* ReaderView+ClickActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderView+ClickActions.swift"; sourceTree = "<group>"; };
+		R12000000000000000000005 /* ReaderView+Bookmarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderView+Bookmarks.swift"; sourceTree = "<group>"; };
 		A20000000000000000000028 /* ReaderAppearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderAppearance.swift; sourceTree = "<group>"; };
 		A2000000000000000000002A /* ReaderTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderTextView.swift; sourceTree = "<group>"; };
 		A2000000000000000000002B /* ReaderSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSupport.swift; sourceTree = "<group>"; };
@@ -191,6 +212,11 @@
 		C20000000000000000000011 /* HTMLRuleEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTMLRuleEvaluator.swift; sourceTree = "<group>"; };
 		C20000000000000000000013 /* BookRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookRepository.swift; sourceTree = "<group>"; };
 		C20000000000000000000014 /* JavaScriptRuleEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JavaScriptRuleEvaluator.swift; sourceTree = "<group>"; };
+		R22000000000000000000001 /* JavaScriptRuleRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JavaScriptRuleRuntime.swift"; sourceTree = "<group>"; };
+		R22000000000000000000002 /* JavaScriptNetworkLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JavaScriptNetworkLoader.swift"; sourceTree = "<group>"; };
+		R22000000000000000000003 /* JavaScriptRuleEvaluator+Install.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JavaScriptRuleEvaluator+Install.swift"; sourceTree = "<group>"; };
+		R22000000000000000000004 /* JavaScriptRuleEvaluator+Context.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JavaScriptRuleEvaluator+Context.swift"; sourceTree = "<group>"; };
+		R22000000000000000000005 /* BookSourceRuntimeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BookSourceRuntimeStore.swift"; sourceTree = "<group>"; };
 		C20000000000000000000018 /* LocalBookService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBookService.swift; sourceTree = "<group>"; };
 		C20000000000000000000019 /* ContentSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentSanitizer.swift; sourceTree = "<group>"; };
 		F62000000000000000000001 /* ChapterResegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterResegmenter.swift; sourceTree = "<group>"; };
@@ -310,6 +336,9 @@
 				A20000000000000000000027 /* Assets.xcassets */,
 				A20000000000000000000001 /* LegadoApp.swift */,
 				A20000000000000000000002 /* RootTabView.swift */,
+				R12000000000000000000011 /* BookshelfViews.swift */,
+				R12000000000000000000012 /* SettingsViews.swift */,
+				R12000000000000000000013 /* BookmarkViews.swift */,
 				CC1500000000000000000002 /* Compatibility.swift */,
 				A2000000000000000000000A /* DesignSystem.swift */,
 				A2000000000000000000000B /* DemoContent.swift */,
@@ -357,6 +386,11 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000009 /* ReaderView.swift */,
+				R12000000000000000000001 /* ReaderView+Chrome.swift */,
+				R12000000000000000000002 /* ReaderView+StyleSheets.swift */,
+				R12000000000000000000003 /* ReaderView+TOC.swift */,
+				R12000000000000000000004 /* ReaderView+ClickActions.swift */,
+				R12000000000000000000005 /* ReaderView+Bookmarks.swift */,
                 ED2000000000000000000001 /* EPUBReaderView.swift */,
 				A2000000000000000000002C /* ReaderViewModel.swift */,
 				A2000000000000000000002A /* ReaderTextView.swift */,
@@ -480,6 +514,11 @@
 				C2000000000000000000000D /* RuleEngine.swift */,
 				C20000000000000000000011 /* HTMLRuleEvaluator.swift */,
 				C20000000000000000000014 /* JavaScriptRuleEvaluator.swift */,
+				R22000000000000000000001 /* JavaScriptRuleRuntime.swift */,
+				R22000000000000000000002 /* JavaScriptNetworkLoader.swift */,
+				R22000000000000000000003 /* JavaScriptRuleEvaluator+Install.swift */,
+				R22000000000000000000004 /* JavaScriptRuleEvaluator+Context.swift */,
+				R22000000000000000000005 /* BookSourceRuntimeStore.swift */,
 			);
 			path = RuleEngine;
 			sourceTree = "<group>";
@@ -710,9 +749,17 @@
 				910000000000000000000001 /* ApplicationSettings.swift in Sources */,
 				A10000000000000000000001 /* LegadoApp.swift in Sources */,
 				A10000000000000000000002 /* RootTabView.swift in Sources */,
+				R11000000000000000000011 /* BookshelfViews.swift in Sources */,
+				R11000000000000000000012 /* SettingsViews.swift in Sources */,
+				R11000000000000000000013 /* BookmarkViews.swift in Sources */,
 				A10000000000000000000006 /* BookLibraryModel.swift in Sources */,
 				B10000000000000000000027 /* BookshelfReadViewModel.swift in Sources */,
 				A10000000000000000000008 /* ReaderView.swift in Sources */,
+				R11000000000000000000001 /* ReaderView+Chrome.swift in Sources */,
+				R11000000000000000000002 /* ReaderView+StyleSheets.swift in Sources */,
+				R11000000000000000000003 /* ReaderView+TOC.swift in Sources */,
+				R11000000000000000000004 /* ReaderView+ClickActions.swift in Sources */,
+				R11000000000000000000005 /* ReaderView+Bookmarks.swift in Sources */,
                 ED1000000000000000000001 /* EPUBReaderView.swift in Sources */,
 				A10000000000000000000021 /* ReaderAppearance.swift in Sources */,
 				A10000000000000000000023 /* ReaderTextView.swift in Sources */,
@@ -754,6 +801,11 @@
 				C10000000000000000000011 /* HTMLRuleEvaluator.swift in Sources */,
 				C10000000000000000000013 /* BookRepository.swift in Sources */,
 				C10000000000000000000014 /* JavaScriptRuleEvaluator.swift in Sources */,
+				R21000000000000000000001 /* JavaScriptRuleRuntime.swift in Sources */,
+				R21000000000000000000002 /* JavaScriptNetworkLoader.swift in Sources */,
+				R21000000000000000000003 /* JavaScriptRuleEvaluator+Install.swift in Sources */,
+				R21000000000000000000004 /* JavaScriptRuleEvaluator+Context.swift in Sources */,
+				R21000000000000000000005 /* BookSourceRuntimeStore.swift in Sources */,
 				C10000000000000000000018 /* LocalBookService.swift in Sources */,
 				EB1000000000000000000003 /* EPUBIllustrationsView.swift in Sources */,
 				EB1000000000000000000001 /* EPUBBook.swift in Sources */,
