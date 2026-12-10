@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.66",
+          "buildVersion": "153",
+          "date": "2026-12-11",
+          "localizedDescription": "b153：播放内核正式切换为 AetherEngine（FFmpeg 解封装 + 本地 HLS，画面交系统 AVPlayer）。修复 b152 启动闪退（本地封装包误用动态库、且缺 rpath）。支持 mkv / ts / AC-3 / 外挂字幕，控制条改为自绘（76pt 播放键、拖动 seek、倍速、字幕菜单、全屏）。请重点验：NAS mkv 起播、拖动松手定位、外挂字幕自动挂载、全屏进出是否续播、章末返回位置。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b153/Legado-xiaohuanxiong-ios26-b153-unsigned.ipa",
+          "size": 19690413,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.63",
           "buildVersion": "150",
           "date": "2026-12-09",
