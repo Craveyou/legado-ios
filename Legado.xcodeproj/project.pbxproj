@@ -14,6 +14,11 @@
 		L1000000000000000000001E /* LNImageLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = L2000000000000000000001E /* LNImageLoader.swift */; };
 		L1000000000000000000001C /* LNNASCategoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = L2000000000000000000001C /* LNNASCategoryView.swift */; };
 		L1000000000000000000001A /* LNVideoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = L2000000000000000000001A /* LNVideoView.swift */; };
+		P10000000000000000000002 /* LNPlayerEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = P20000000000000000000001 /* LNPlayerEngine.swift */; };
+		P10000000000000000000003 /* LNAetherEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = P20000000000000000000002 /* LNAetherEngine.swift */; };
+		P10000000000000000000004 /* LNPlayerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = P20000000000000000000003 /* LNPlayerSurface.swift */; };
+		P10000000000000000000005 /* LNAetherCheckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = P20000000000000000000004 /* LNAetherCheckView.swift */; };
+		P10000000000000000000001 /* LNAetherKit in Frameworks */ = {isa = PBXBuildFile; productRef = P20000000000000000000009 /* LNAetherKit */; };
 		L10000000000000000000018 /* LNAnimatedImageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = L20000000000000000000018 /* LNAnimatedImageView.swift */; };
 		L10000000000000000000016 /* LNPDFView.swift in Sources */ = {isa = PBXBuildFile; fileRef = L20000000000000000000016 /* LNPDFView.swift */; };
 		L10000000000000000000014 /* LNInlineFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = L20000000000000000000014 /* LNInlineFlow.swift */; };
@@ -125,7 +130,6 @@
 		EB1000000000000000000002 /* ZIPFoundation-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = EB2000000000000000000002; };
 		EB1000000000000000000003 /* EPUBIllustrationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2000000000000000000003; };
         F10000000000000000000004 /* ReadiumShared in Frameworks */ = {isa = PBXBuildFile; productRef = F20000000000000000000004; };
-		F10000000000000000000009 /* KSPlayer in Frameworks */ = {isa = PBXBuildFile; productRef = F20000000000000000000008 /* KSPlayer */; };
         F10000000000000000000005 /* ReadiumStreamer in Frameworks */ = {isa = PBXBuildFile; productRef = F20000000000000000000005; };
         F10000000000000000000006 /* ReadiumNavigator in Frameworks */ = {isa = PBXBuildFile; productRef = F20000000000000000000006; };
         ED1000000000000000000001 /* EPUBReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED2000000000000000000001; };
@@ -144,6 +148,10 @@
 		L2000000000000000000001E /* LNImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNImageLoader.swift; sourceTree = "<group>"; };
 		L2000000000000000000001C /* LNNASCategoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNNASCategoryView.swift; sourceTree = "<group>"; };
 		L2000000000000000000001A /* LNVideoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNVideoView.swift; sourceTree = "<group>"; };
+		P20000000000000000000001 /* LNPlayerEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNPlayerEngine.swift; sourceTree = "<group>"; };
+		P20000000000000000000002 /* LNAetherEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNAetherEngine.swift; sourceTree = "<group>"; };
+		P20000000000000000000003 /* LNPlayerSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNPlayerSurface.swift; sourceTree = "<group>"; };
+		P20000000000000000000004 /* LNAetherCheckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNAetherCheckView.swift; sourceTree = "<group>"; };
 		L20000000000000000000018 /* LNAnimatedImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNAnimatedImageView.swift; sourceTree = "<group>"; };
 		L20000000000000000000016 /* LNPDFView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNPDFView.swift; sourceTree = "<group>"; };
 		L20000000000000000000014 /* LNInlineFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LNInlineFlow.swift; sourceTree = "<group>"; };
@@ -275,7 +283,7 @@
                 F10000000000000000000006 /* ReadiumNavigator in Frameworks */,
                 F10000000000000000000005 /* ReadiumStreamer in Frameworks */,
 				F10000000000000000000004 /* ReadiumShared in Frameworks */,
-				F10000000000000000000009 /* KSPlayer in Frameworks */,
+				P10000000000000000000001 /* LNAetherKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -305,6 +313,18 @@
 				L2000000000000000000001F /* LNTabBarVisibility.swift */,
 );
 			path = Features/LocalLibrary;
+			sourceTree = "<group>";
+		};
+
+		P30000000000000000000001 /* Player Feature */ = {
+			isa = PBXGroup;
+			children = (
+				P20000000000000000000001 /* LNPlayerEngine.swift */,
+				P20000000000000000000002 /* LNAetherEngine.swift */,
+				P20000000000000000000003 /* LNPlayerSurface.swift */,
+				P20000000000000000000004 /* LNAetherCheckView.swift */,
+			);
+			path = Features/Player;
 			sourceTree = "<group>";
 		};
 		D40000000000000000000001 = {
@@ -354,6 +374,7 @@
 				A30000000000000000000009 /* RSS Feature */,
 				A20000000000000000000005 /* Info.plist */,
 							L30000000000000000000001 /* LocalLibrary Feature */,
+				P30000000000000000000001 /* Player Feature */,
 );
 			path = App;
 			sourceTree = "<group>";
@@ -659,6 +680,7 @@
                 F20000000000000000000006 /* ReadiumNavigator */,
                 F20000000000000000000005 /* ReadiumStreamer */,
                 F20000000000000000000004 /* ReadiumShared */,
+                P20000000000000000000009 /* LNAetherKit */,
 			);
 			productName = Legado;
 			productReference = D20000000000000000000001 /* Legado.app */;
@@ -699,7 +721,7 @@
 					F30000000000000000000003 /* ZIPFoundation */,
 					F30000000000000000000005 /* AMSMB2 (vendored, static) */,
                     F30000000000000000000004 /* Readium */,
-                    F30000000000000000000006 /* KSPlayer */,
+                    P30000000000000000000003 /* LNAetherKit */,
 				);
 			productRefGroup = D40000000000000000000002 /* Products */;
 			projectDirPath = "";
@@ -835,6 +857,10 @@
 				L10000000000000000000016 /* LNPDFView.swift in Sources */,
 				L10000000000000000000018 /* LNAnimatedImageView.swift in Sources */,
 				L1000000000000000000001A /* LNVideoView.swift in Sources */,
+				P10000000000000000000002 /* LNPlayerEngine.swift in Sources */,
+				P10000000000000000000003 /* LNAetherEngine.swift in Sources */,
+				P10000000000000000000004 /* LNPlayerSurface.swift in Sources */,
+				P10000000000000000000005 /* LNAetherCheckView.swift in Sources */,
 				L1000000000000000000001C /* LNNASCategoryView.swift in Sources */,
 				L1000000000000000000001E /* LNImageLoader.swift in Sources */,
 				L1000000000000000000001F /* LNTabBarVisibility.swift in Sources */,
@@ -910,12 +936,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 150;
+				CURRENT_PROJECT_VERSION = 152;
 				DEVELOPMENT_ASSET_PATHS = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.2.63;
+				MARKETING_VERSION = 0.2.65;
 				OTHER_LDFLAGS = "$(inherited) -lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = com.epiboly.legado;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -931,11 +957,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 150;
+				CURRENT_PROJECT_VERSION = 152;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.2.63;
+				MARKETING_VERSION = 0.2.65;
 				OTHER_LDFLAGS = "$(inherited) -lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = com.epiboly.legado;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -974,6 +1000,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Vendor/AMSMB2;
 		};
+		P30000000000000000000003 /* LNAetherKit */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Vendor/LNAetherKit;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -992,11 +1022,6 @@
             repositoryURL = "https://github.com/readium/swift-toolkit.git";
             requirement = { kind = exactVersion; version = 3.8.0; };
         };
-		F30000000000000000000006 /* KSPlayer */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/kingslay/KSPlayer.git";
-			requirement = { kind = exactVersion; version = 2.3.4; };
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1025,11 +1050,6 @@
             package = F30000000000000000000004 /* Readium */;
             productName = ReadiumShared;
         };
-		F20000000000000000000008 /* KSPlayer */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = F30000000000000000000006 /* KSPlayer */;
-			productName = KSPlayer;
-		};
         F20000000000000000000005 /* ReadiumStreamer */ = {
             isa = XCSwiftPackageProductDependency;
             package = F30000000000000000000004 /* Readium */;
@@ -1040,6 +1060,11 @@
             package = F30000000000000000000004 /* Readium */;
             productName = ReadiumNavigator;
         };
+		P20000000000000000000009 /* LNAetherKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = P30000000000000000000003 /* LNAetherKit */;
+			productName = LNAetherKit;
+		};
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = D70000000000000000000001 /* Project object */;
