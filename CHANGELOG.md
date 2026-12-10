@@ -4,6 +4,29 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.65（2026-12-10）· build 152
+
+- **播放内核正式切换：KSPlayer → AetherEngine**。两套 FFmpeg 的 C 头文件同名（`Libavcodec` 静态 / `AetherLibavcodec` 动态），同一个 App target 内必然编译冲突，实测三次确认无法并存 → 移除 KSPlayer 依赖，删除 AVPlayer 分支与「播放器内核」设置项。
+- **新增 `Vendor/LNAetherKit`（本地 SPM 包，dynamic）**：工程里唯一 `import AetherEngine` 的地方，对外只暴露纯 Swift 接口。今后换内核只动这个包。
+- **重写播放页 `LNVideoView`（1017 行 → 约 470 行）**，接口与调用点保持不变，保留全部踩坑经验：
+  - NAS 同目录外挂字幕主动发现 + 下载挂载（引擎的目录扫描同样只认 fileURL）
+  - 播放前用 `AVAssetImageGenerator` 抓一帧当封面，避免首帧黑屏
+  - 续播位置按媒体路径落盘（`LNReadingTracker`），每 5 秒写一次
+  - 流式失败自动回退整文件下载再播一次
+  - 全屏改为「同一个画面视图搬进全屏容器」，不再新建实例 + 进度写回，退出不重播
+- **控制条改为自绘**：中间 76pt 播放键、进度条拖动 seek、倍速（1.0 / 1.25 / 1.5 / 2.0）、字幕选择、全屏按钮。
+- 包体预计增大（AetherEngine + FFmpegBuild 预编译库），本版用于测量真实体积与真机表现。
+
+## 0.2.64（2026-12-10）· build 151
+
+- **新内核 AetherEngine 接入（P-A / P-B）**。引擎锁 `7.81.0`（exactVersion），只加依赖 + 一层适配，**现有播放链路一行未改**：
+  - 新增 `LNPlayerEngine` 协议：控制层只认它，不 import 任何具体内核；换内核时只改实现文件。
+  - 新增 `LNAetherEngine`：AetherEngine 适配（load / play / pause / seek / 倍速 / 音量 / 轨道选择 / 外挂字幕）。
+  - 新增 `LNPlayerSurface`：把引擎画面塞进 SwiftUI，零交互。
+  - 新增「设置 → 其他设置 → 实验 → Aether 内核自检」：选 NAS 连接 → 浏览目录 → 点视频直接播，带状态、时间与拖动条，用于真机验证起播与 seek。
+- **原有播放器完全保留**：KSPlayer 2.3.4 仍是主路径，AVPlayer 开关不变；自检页只走独立实例，出问题不影响任何现有入口。
+- 包体预期增大（AetherEngine + FFmpegBuild），本版用于测量真实体积与 CI 耗时。
+
 ## 0.2.63（2026-12-09）· build 150
 
 - **代码结构：三个巨型文件拆分（T1/T2/T3）**。纯文件级切分，逻辑零改动，便于后续维护与并行修改：

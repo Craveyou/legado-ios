@@ -5,8 +5,6 @@ import UniformTypeIdentifiers
 struct OtherSettingsView: View {
     @AppStorage("bookshelfSort") private var bookshelfSort = 0
     @AppStorage("defaultHomePage") private var defaultHomePage = "bookshelf"
-    /// P2a：播放器内核选择。默认仍用 KSPlayer，AVPlayer 作为并存选项逐步验证。
-    @AppStorage("ln.playbackEngine") private var playbackEngine = "ks"
     @State private var settings = ApplicationSettingsStore.shared.settings
     @State private var maintenance: Maintenance?
     @State private var isWorking = false
@@ -31,12 +29,10 @@ struct OtherSettingsView: View {
                 }
             }
             Section {
-                Picker("播放器内核", selection: $playbackEngine) {
-                    Text("兼容（KSPlayer）").tag("ks")
-                    Text("系统（AVPlayer）").tag("av")
-                }
+                Label("AetherEngine（内置，唯一内核）", systemImage: "play.rectangle")
+                    .font(.subheadline)
             } header: { Text("播放") } footer: {
-                Text("兼容内核支持 mkv / AC-3 等全部格式，是当前默认。系统内核走 AVFoundation，起播更快、更省电，但只支持设备原生能解的封装与音轨（mp4 / mov / H.264 / HEVC / AAC）。切换后重新进入播放页生效。")
+                Text("播放内核为 AetherEngine（FFmpeg 解封装 + 本地 HLS，画面交给系统 AVPlayer）。支持 mkv / ts / AC-3 / 外挂字幕，拖动与画中画由系统路径处理。")
             }
             Section("网络与存储") {
                 NavigationLink {
@@ -60,6 +56,13 @@ struct OtherSettingsView: View {
                 } label: { Label("日志与诊断", systemImage: "doc.text.magnifyingglass") }
             } header: { Text("诊断") } footer: {
                 Text("日志仅保存在本机，最多保留 500 条。网络日志不记录请求正文与 Header，URL 查询参数和常见凭据会隐藏。")
+            }
+            Section {
+                NavigationLink {
+                    LNAetherCheckView()
+                } label: { Label("Aether 内核自检", systemImage: "waveform.path.ecg") }
+            } header: { Text("实验") } footer: {
+                Text("用 AetherEngine 直接读 NAS 视频，只用于验证新内核的起播与拖动，不影响现有播放链路。")
             }
         }
         .navigationTitle("其他设置")
