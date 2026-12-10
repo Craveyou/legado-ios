@@ -4,6 +4,13 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.66（2026-12-11）· build 153
+
+- **修复 b152 启动闪退**。`LNAetherKit` 作为本地 SPM 包的**动态库**产品时，Xcode 只会自动嵌入 `binaryTarget` 的 xcframework，不会给本地包产品加 Embed 阶段 —— 结果主二进制里带着 `@rpath/LNAetherKit.framework/LNAetherKit`，`Payload/Legado.app/Frameworks/` 里却没有这个文件，syslog 一开就崩。
+  - `LNAetherKit` 改回**静态库**产品（不再需要动态隔离，KSPlayer 已移除）；
+  - App target 补 `LD_RUNPATH_SEARCH_PATHS = @executable_path/Frameworks` —— 之前主二进制 `LC_RPATH` 为空，Aether 那 9 个 FFmpeg 动态库同样会找不到。
+- 版本 b153 / 0.2.66。
+
 ## 0.2.65（2026-12-10）· build 152
 
 - **播放内核正式切换：KSPlayer → AetherEngine**。两套 FFmpeg 的 C 头文件同名（`Libavcodec` 静态 / `AetherLibavcodec` 动态），同一个 App target 内必然编译冲突，实测三次确认无法并存 → 移除 KSPlayer 依赖，删除 AVPlayer 分支与「播放器内核」设置项。

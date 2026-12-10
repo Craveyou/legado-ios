@@ -26,8 +26,12 @@ let package = Package(
         .iOS("26.0"),
     ],
     products: [
-        // 动态库：保证 Aether 的 Swift 代码不与 App 模块编到同一个编译单元里。
-        .library(name: "LNAetherKit", type: .dynamic, targets: ["LNAetherKit"]),
+        // 静态库（不要改成 .dynamic）。
+        // 踩坑：本地 SPM 包产出的动态库，Xcode 只会自动嵌 binaryTarget 的 xcframework，
+        // 不会给本地包产品加 Embed 阶段 → 主二进制里有 @rpath/LNAetherKit.framework
+        // 但包内 Frameworks/ 没有这个文件，真机启动直接 dyld 崩。
+        // 静态链接没有这个环节；Aether 自带的 9 个 FFmpeg 动态库仍由 Xcode 自动嵌入。
+        .library(name: "LNAetherKit", targets: ["LNAetherKit"]),
     ],
     dependencies: [
         // 锁 exactVersion，不做浮动解析（见 reports/AetherEngine替换方案-20261210.md）
