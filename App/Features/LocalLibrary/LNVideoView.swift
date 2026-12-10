@@ -2,13 +2,13 @@
 //  LNVideoView.swift
 //  章末视频 / 短剧 / 电影播放器（AetherEngine 内核版）。
 //
-//  与 b150 那版的区别：
-//   * 内核从 KSPlayer 换成 AetherEngine（经 LNAetherKit 封装，见 Vendor/LNAetherKit）
-//   * 控制条不再用 KSPlayer 的 PlayerToolBar，改成自绘 SwiftUI 浮层
-//   * 全屏不再「新建独立实例 + 进度写回」，而是把同一个画面视图搬进全屏容器
-//     （同一个 UIView 只能有一个父视图，搬过去即可，播放不中断）
+//  控制层形态参照 Plozz 的播放器（GPL-3.0，与本项目同许可）：
+//   * 圆形玻璃按钮：关闭 / 全屏 / ±10 秒 / 播放暂停
+//   * 底部：标题 + 倍速·更多胶囊，进度条两侧是「已播」与「剩余」
+//   * 播放中 4 秒无操作自动隐藏，点画面唤回；暂停时保持显示
 //
-//  保留下来的旧资产（这些是踩坑换来的，不许丢）：
+//  内核不走 KSPlayer，画面由 LNAetherKit（Vendor/LNAetherKit）提供。
+//  保留下来的旧资产（踩坑换来的，不许丢）：
 //   1. NAS 同目录外挂字幕主动发现 + 下载挂载（Aether 的目录扫描同样只认 fileURL）
 //   2. 播放前用 AVAssetImageGenerator 抓一帧当封面（避免首帧黑屏）
 //   3. 续播位置按媒体路径落盘（LNReadingTracker），每 5 秒写一次
@@ -41,6 +41,7 @@ struct LNVideoView: View {
     @State private var duration: Double = 0
     @State private var current: Double = 0
     @State private var isPlaying = false
+    @State private var rate: Float = 1.0
 
     /// 续播位置与落盘节流
     @State private var resumeSeconds: Double = 0
@@ -54,6 +55,11 @@ struct LNVideoView: View {
     @State private var showFullscreen = false
     /// 画面容器代次：全屏退出后 +1，强制内嵌容器重新认领画面视图
     @State private var surfaceEpoch = 0
+
+    /// 控制层显隐与自动隐藏
+    @State private var controlsVisible = true
+    @State private var hideTask: Task<Void, Never>?
+    @State private var showInfo = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -111,8 +117,10 @@ struct LNVideoView: View {
             }
         }
         .task(id: item.path) { await load() }
+        .onDisappear { hideTask?.cancel() }
         .fullScreenCover(isPresented: $showFullscreen, onDismiss: {
             surfaceEpoch += 1
+            controlsVisible = true
             if current > 0 {
                 LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
             }
@@ -142,99 +150,132 @@ struct LNVideoView: View {
                     .allowsHitTesting(false)
             }
 
-            controls(engine, fullscreen: fullscreen)
+            // 点画面：切换控制层（Plozz 同款）
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { toggleControls() }
+
+            if controlsVisible || showInfo {
+                controls(engine, fullscreen: fullscreen)
+                    .transition(.opacity)
+            }
         }
         .contentShape(Rectangle())
     }
 
     private func fullscreenArea(_ engine: LNAetherEngine) -> some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            playerArea(engine, fullscreen: true)
-                .ignoresSafeArea()
-            Button {
-                showFullscreen = false
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.black.opacity(0.45), in: Circle())
-            }
-            .padding(.top, 10)
-            .padding(.trailing, 16)
-            .accessibilityLabel("退出全屏")
-        }
-        .statusBar(hidden: true)
+        playerArea(engine, fullscreen: true)
+            .ignoresSafeArea()
+            .statusBar(hidden: true)
+            .preferredColorScheme(.dark)
     }
 
-    // MARK: - 控制条
+    // MARK: - 控制层
 
     private func controls(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
-        VStack {
-            Spacer()
+        ZStack {
+            VStack(spacing: 0) {
+                topBar(fullscreen: fullscreen)
+                Spacer(minLength: 0)
+                centerTransport(engine, fullscreen: fullscreen)
+                Spacer(minLength: 0)
+                bottomBar(engine, fullscreen: fullscreen)
+            }
 
-            // 中间播放键：卡片里也看得清，所以给到 76pt
-            Button {
+            if showInfo {
+                infoPanel
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private func topBar(fullscreen: Bool) -> some View {
+        HStack(spacing: 10) {
+            if fullscreen {
+                LNGlassButton(symbol: "xmark", diameter: 46, glyph: 16) {
+                    hideTask?.cancel()
+                    showFullscreen = false
+                }
+                .accessibilityLabel("退出全屏")
+            } else {
+                LNGlassButton(symbol: "arrow.up.left.and.arrow.down.right", diameter: 40, glyph: 14) {
+                    showFullscreen = true
+                    hideTask?.cancel()
+                }
+                .accessibilityLabel("全屏")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, fullscreen ? 16 : 8)
+    }
+
+    private func centerTransport(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
+        HStack(spacing: 28) {
+            LNGlassButton(symbol: "gobackward.10", diameter: 56, glyph: 22) {
+                engine.seek(to: max(0, current - 10), precise: false)
+                scheduleAutoHide()
+            }
+            .accessibilityLabel("后退 10 秒")
+
+            LNGlassButton(symbol: isPlaying ? "pause.fill" : "play.fill",
+                          diameter: 74, glyph: 30) {
                 if isPlaying {
                     engine.pause()
+                    hideTask?.cancel()
+                    withAnimation(.easeOut(duration: 0.15)) { controlsVisible = true }
                 } else {
                     engine.play()
-                    if autoPresentFullscreen, !fullscreen {
-                        showFullscreen = true
-                    }
+                    if autoPresentFullscreen, !fullscreen { showFullscreen = true }
+                    scheduleAutoHide()
                 }
-            } label: {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 76, height: 76)
-                    .background(Color.black.opacity(0.35), in: Circle())
             }
             .accessibilityLabel(isPlaying ? "暂停" : "播放")
 
-            Spacer()
+            LNGlassButton(symbol: "goforward.10", diameter: 56, glyph: 22) {
+                let target = min(max(duration - 0.5, 0), current + 10)
+                engine.seek(to: target, precise: false)
+                scheduleAutoHide()
+            }
+            .accessibilityLabel("前进 10 秒")
+        }
+    }
 
-            VStack(spacing: 6) {
-                HStack(spacing: 10) {
-                    Text(timeText(isPlaying || current > 0 ? current : resumeSeconds))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 52, alignment: .leading)
+    private func bottomBar(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(item.fileName)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
 
-                    Slider(
-                        value: Binding(
-                            get: { current },
-                            set: { value in current = value }
-                        ),
-                        in: 0...max(duration, 0.001),
-                        onEditingChanged: { editing in
-                            // 只在松手时 seek，拖动过程中不狂发 seek 请求
-                            if !editing { engine.seek(to: current, precise: true) }
-                        }
-                    )
-                    .tint(.white)
+                Spacer(minLength: 8)
 
-                    Text(timeText(duration))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 52, alignment: .trailing)
-                }
-
-                HStack(spacing: 14) {
+                HStack(spacing: 0) {
                     Menu {
-                        Button("1.0x") { engine.setRate(1.0) }
-                        Button("1.25x") { engine.setRate(1.25) }
-                        Button("1.5x") { engine.setRate(1.5) }
-                        Button("2.0x") { engine.setRate(2.0) }
+                        rateButton("0.5x", 0.5, engine)
+                        rateButton("0.75x", 0.75, engine)
+                        rateButton("1.0x", 1.0, engine)
+                        rateButton("1.25x", 1.25, engine)
+                        rateButton("1.5x", 1.5, engine)
+                        rateButton("2.0x", 2.0, engine)
                     } label: {
-                        Label("倍速", systemImage: "speedometer")
-                            .font(.caption2)
+                        Text(rateLabel)
+                            .font(.footnote.weight(.semibold))
                             .foregroundStyle(.white)
+                            .frame(minWidth: 34)
                     }
 
-                    if !subtitleFiles.isEmpty {
-                        Menu {
+                    Divider()
+                        .frame(height: 18)
+                        .overlay(Color.white.opacity(0.25))
+                        .padding(.horizontal, 8)
+
+                    Menu {
+                        if subtitleFiles.isEmpty {
+                            Text("同目录没有找到字幕文件")
+                        } else {
                             ForEach(subtitleFiles, id: \.self) { file in
                                 Button {
                                     selectedSubtitle = file
@@ -247,33 +288,143 @@ struct LNVideoView: View {
                                     }
                                 }
                             }
-                        } label: {
-                            Label("字幕", systemImage: "captions.bubble")
-                                .font(.caption2)
-                                .foregroundStyle(.white)
                         }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 22)
                     }
-
-                    Spacer()
-
-                    if !fullscreen {
-                        Button {
-                            showFullscreen = true
-                        } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.caption2)
-                                .foregroundStyle(.white)
-                        }
-                        .accessibilityLabel("全屏")
-                    }
+                    .accessibilityLabel("更多")
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    ZStack {
+                        Capsule().fill(.ultraThinMaterial)
+                        Capsule().fill(Color.black.opacity(0.30))
+                    }
+                )
+                .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-                LinearGradient(colors: [.black.opacity(0), .black.opacity(0.55)],
-                               startPoint: .top, endPoint: .bottom)
-            )
+
+            HStack(spacing: 10) {
+                Text(timeText(current))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 56, alignment: .leading)
+
+                LNScrubBar(duration: duration, current: $current) { target in
+                    engine.seek(to: target, precise: true)
+                    scheduleAutoHide()
+                } onScrubStart: {
+                    hideTask?.cancel()
+                }
+
+                Text("-" + timeText(max(duration - current, 0)))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 66, alignment: .trailing)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { showInfo.toggle() }
+                    hideTask?.cancel()
+                } label: {
+                    Text("信息")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            ZStack {
+                                Capsule().fill(.ultraThinMaterial)
+                                Capsule().fill(Color.black.opacity(0.30))
+                            }
+                        )
+                        .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+                }
+                .accessibilityLabel("播放信息")
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, fullscreen ? 24 : 12)
+        .padding(.top, 28)
+        .background(
+            LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.78)],
+                           startPoint: .top, endPoint: .bottom)
+        )
+    }
+
+    private func rateButton(_ title: String, _ value: Float, _ engine: LNAetherEngine) -> some View {
+        Button(title) {
+            rate = value
+            engine.setRate(value)
+            scheduleAutoHide()
+        }
+    }
+
+    private var rateLabel: String {
+        if rate == 1 { return "1x" }
+        return String(format: "%gx", rate)
+    }
+
+    private var infoPanel: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("播放信息")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+            Text("状态：\(isPlaying ? "播放中" : "已暂停")")
+            Text("时长：\(timeText(duration))")
+            Text("位置：\(timeText(current))")
+            if let host = url?.host {
+                Text("来源：\(host)")
+            }
+            Text("内核：AetherEngine 7.81.0")
+        }
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.white.opacity(0.92))
+        .padding(16)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.55))
+            }
+        )
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .stroke(Color.white.opacity(0.12), lineWidth: 0.5))
+        .padding(.horizontal, 28)
+        .onTapGesture {
+            withAnimation(.easeIn(duration: 0.15)) { showInfo = false }
+        }
+    }
+
+    // MARK: - 控制层显隐
+
+    private func toggleControls() {
+        if showInfo {
+            withAnimation(.easeIn(duration: 0.15)) { showInfo = false }
+            return
+        }
+        if controlsVisible {
+            hideTask?.cancel()
+            withAnimation(.easeIn(duration: 0.20)) { controlsVisible = false }
+        } else {
+            withAnimation(.easeOut(duration: 0.15)) { controlsVisible = true }
+            scheduleAutoHide()
+        }
+    }
+
+    /// 播放中 4 秒后自动隐藏；暂停时不隐藏（Plozz 同款行为）
+    private func scheduleAutoHide() {
+        hideTask?.cancel()
+        guard isPlaying else { return }
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled, isPlaying, !showInfo else { return }
+            withAnimation(.easeIn(duration: 0.25)) { controlsVisible = false }
         }
     }
 
@@ -313,10 +464,19 @@ struct LNVideoView: View {
                 switch state {
                 case .playing:
                     isPlaying = true
-                case .paused, .idle, .seeking:
+                    scheduleAutoHide()
+                case .paused:
                     isPlaying = false
+                    hideTask?.cancel()
+                    withAnimation(.easeOut(duration: 0.15)) { controlsVisible = true }
+                case .idle:
+                    isPlaying = false
+                case .seeking:
+                    break
                 case .ended:
                     isPlaying = false
+                    hideTask?.cancel()
+                    controlsVisible = true
                     LNReadingTracker.clearPlayback(source: source, path: item.path)
                 case .loading:
                     isPlaying = false
@@ -436,6 +596,83 @@ struct LNVideoView: View {
         let total = Int(seconds.rounded())
         let h = total / 3600, m = total / 60 % 60, s = total % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+}
+
+/// 圆形玻璃按钮：深色半透明 + 毛玻璃（Plozz 的按钮形态）
+struct LNGlassButton: View {
+    let symbol: String
+    var diameter: CGFloat = 44
+    var glyph: CGFloat = 17
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: glyph, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: diameter, height: diameter)
+                .background(
+                    ZStack {
+                        Circle().fill(.ultraThinMaterial)
+                        Circle().fill(Color.black.opacity(0.42))
+                    }
+                )
+                .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 细进度条：3pt 轨道 + 拖动时才出现的圆点（避免默认 Slider 的大白 thumb）
+struct LNScrubBar: View {
+    let duration: Double
+    @Binding var current: Double
+    var onScrubEnd: (Double) -> Void
+    var onScrubStart: () -> Void = {}
+
+    @State private var dragging = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let progress = duration > 0 ? min(max(current / duration, 0), 1) : 0
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.28))
+                    .frame(height: 3)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: width * progress, height: 3)
+                if dragging {
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 12, height: 12)
+                        .offset(x: max(0, min(width * progress - 6, width - 12)))
+                }
+            }
+            .frame(height: 22, alignment: .center)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !dragging {
+                            dragging = true
+                            onScrubStart()
+                        }
+                        let ratio = min(max(value.location.x / width, 0), 1)
+                        current = ratio * duration
+                    }
+                    .onEnded { _ in
+                        dragging = false
+                        onScrubEnd(current)
+                    }
+            )
+        }
+        .frame(height: 22)
+        .accessibilityLabel("播放进度")
+        .accessibilityValue("\(Int(current)) 秒，共 \(Int(duration)) 秒")
     }
 }
 
