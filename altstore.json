@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.75",
+          "buildVersion": "162",
+          "date": "2026-12-11",
+          "localizedDescription": "b162：① 上下栏贴边——全屏左右边距 28→16、顶/底栏基础边距 12/16→4、安全区额外量 +6→+2 与 +12→+8，顶栏紧贴灵动岛下沿、底栏更靠下边缘；② 长按倍速胶囊下移，落到标题栏下方；③ 修横竖屏长按唤出速度不一致——胶囊改为常驻层级只切透明度，不再插入/移除（旋转态下插入要重新布局整棵 90° 子树，会慢一两帧）。请验：全屏顶栏底栏是否更贴边、长按 0.2 秒胶囊是否在标题下方出现、横屏与竖屏唤出手感是否一致。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b162/Legado-xiaohuanxiong-ios26-b162-unsigned.ipa",
+          "size": 19775557,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.74",
           "buildVersion": "161",
           "date": "2026-12-11",
