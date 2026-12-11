@@ -84,8 +84,15 @@ struct LNVideoView: View {
 
     @State private var isBoosting = false
     @State private var rateBeforeBoost: Float = 1
-    /// 长按抬手的时间：用来吞掉紧接着那次 tap（否则会顺手把控制层呼出来）
-    @State private var boostEndedAt: Date?
+    /// 按下后的 0.4 秒长按计时
+    @State private var pressTask: Task<Void, Never>?
+    /// 这次按下是否已经算作长按（暂停时长按不加速，但也不该再当点击）
+    @State private var didLongPress = false
+    /// 这次按下是否已经转入亮度/音量滑动
+    @State private var isLeveling = false
+
+    /// 画面旋转角度（0 / 90 / 180 / 270），只转画面，不动设备方向
+    @State private var videoRotation: Int = 0
 
     // MARK: 亮度 / 音量手势
 
@@ -183,6 +190,9 @@ struct LNVideoView: View {
         .fullScreenCover(isPresented: $showFullscreen, onDismiss: {
             surfaceEpoch += 1
             controlsVisible = true
+            // 旋转只在全屏有意义，回到内嵌小卡片就摆正
+            videoRotation = 0
+            isBoosting = false
             if current > 0 {
                 LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
             }
@@ -204,8 +214,18 @@ struct LNVideoView: View {
         let safe = fullscreen ? windowSafeInsets : EdgeInsets()
         return ZStack {
             Color.black
-            LNPlayerSurface(view: engine.surface)
-                .id(surfaceEpoch)
+            // 画面层。旋转是「转画面」不是「转设备」：只把这个视图转 90°，
+            // 窗口方向、背后的阅读页一概不动（早先走 requestGeometryUpdate 是错的，
+            // 那会把整个 App 转过去，退出全屏后阅读页还是横的）。
+            GeometryReader { geo in
+                let quarter = fullscreen && videoRotation % 180 != 0
+                LNPlayerSurface(view: engine.surface)
+                    .frame(width: quarter ? geo.size.height : geo.size.width,
+                           height: quarter ? geo.size.width : geo.size.height)
+                    .rotationEffect(.degrees(fullscreen ? Double(videoRotation) : 0))
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .id(surfaceEpoch)
 
             if !isPlaying, current < 1, let coverImage {
                 Image(uiImage: coverImage)
@@ -214,17 +234,22 @@ struct LNVideoView: View {
                     .allowsHitTesting(false)
             }
 
-            // 手势层：单击唤回控制层 / 左半屏上下滑亮度 / 右半屏上下滑音量 / 长按 2 倍速
+            // 手势层：单击唤回控制层 / 左半屏上下滑亮度 / 右半屏上下滑音量 / 长按 2 倍速。
+            // 三种手势共用一个 DragGesture 自己判 —— SwiftUI 里 tap / drag / longPress
+            // 叠在同一个视图上会互相抢识别，长按经常收不到抬手回调。
+            //
+            // 只在全屏挂：内嵌小卡片嵌在阅读页的 ScrollView 里，`minimumDistance: 0`
+            // 会跟页面滚动抢手势，上下滑视频就变成调亮度了。
             GeometryReader { geo in
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { handleSurfaceTap() }
-                    .gesture(levelDrag(width: geo.size.width))
-                    .onLongPressGesture(minimumDuration: 0.4) {
-                        beginBoost()
-                    } onPressingChanged: { pressing in
-                        if !pressing { endBoost() }
-                    }
+                if fullscreen {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(surfaceGesture(width: geo.size.width))
+                } else {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { toggleControls() }
+                }
             }
 
             // 长按 2 倍速的提示：截图里是顶部居中的胶囊「▶ 2× 快进中」
@@ -274,25 +299,45 @@ struct LNVideoView: View {
 
     // MARK: - 手势：点击 / 亮度音量 / 长按倍速
 
-    /// 点画面切换控制层。
-    ///
-    /// 长按抬手后系统仍可能补一次 tap，会把刚加速完的界面又呼出控制层，
-    /// 所以 0.35 秒内忽略一次。
-    private func handleSurfaceTap() {
-        if let ended = boostEndedAt, Date().timeIntervalSince(ended) < 0.35 {
-            boostEndedAt = nil
-            return
-        }
-        toggleControls()
-    }
+    /// 手指移动多少算「在滑」而不是「在按」。
+    private static let dragSlop: CGFloat = 10
 
-    /// 上下滑调亮度（左半屏）/ 音量（右半屏）。
+    /// 画面上的统一手势。
     ///
-    /// 用起始点决定调哪一项，整段拖动都锁定这个选择；300pt 走完 0→1。
-    private func levelDrag(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12)
+    /// 用**一个** `DragGesture(minimumDistance: 0)` 自己分派三种意图，而不是把
+    /// tap / drag / longPress 三个手势叠在同一个视图上 —— 那样长按和拖动会互相抢
+    /// 识别，长按成功后抬手回调经常收不到，倍速就卡在 2x 回不来；点击也可能被长按吞掉。
+    ///
+    /// 规则：
+    ///   - 按下后 0.4 秒没动 → 长按（2 倍速）
+    ///   - 移动超过 10pt → 左半屏亮度 / 右半屏音量，长按作废
+    ///   - 没动也没到 0.4 秒就抬手 → 点击（切换控制层）
+    private func surfaceGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if dragAnchor == nil {
+                    dragAnchor = DragAnchor(y: value.startLocation.y, value: 0, kind: .brightness)
+                    isLeveling = false
+                    didLongPress = false
+                    pressTask?.cancel()
+                    pressTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        guard !Task.isCancelled, !isLeveling else { return }
+                        // 不管有没有真的加速（暂停时不加速），都算长按过，
+                        // 抬手时不要再补一次「点击」
+                        didLongPress = true
+                        beginBoost()
+                    }
+                }
+
+                let moved = max(abs(value.translation.width), abs(value.translation.height))
+                guard moved > Self.dragSlop else { return }
+
+                // 手指动了：长按作废，转入亮度 / 音量
+                pressTask?.cancel()
+                if isBoosting { endBoost() }
+                if !isLeveling {
+                    isLeveling = true
                     let kind: HUDKind = value.startLocation.x < width / 2 ? .brightness : .volume
                     let start: Float = kind == .brightness
                         ? Float(UIScreen.main.brightness)
@@ -314,10 +359,21 @@ struct LNVideoView: View {
                 case .volume: LNSystemVolume.set(next)
                 }
             }
-            .onEnded { _ in
+            .onEnded { value in
+                pressTask?.cancel()
+                let moved = max(abs(value.translation.width), abs(value.translation.height))
+                let wasLeveling = isLeveling
+                let wasLongPress = didLongPress
+                isLeveling = false
                 dragAnchor = nil
-                scheduleHUDHide()
-                scheduleAutoHide()
+                endBoost()
+
+                if moved > Self.dragSlop || wasLeveling {
+                    scheduleHUDHide()
+                    scheduleAutoHide()
+                } else if !wasLongPress {
+                    toggleControls()
+                }
             }
     }
 
@@ -402,12 +458,11 @@ struct LNVideoView: View {
         hideTask?.cancel()
     }
 
-    /// 抬手（或手势被打断）：恢复原倍速。幂等 —— 普通短按也会走到这里。
+    /// 抬手（或手势被打断）：恢复原倍速。幂等 —— 没加速过就直接返回。
     private func endBoost() {
         guard isBoosting else { return }
         engine?.setRate(rateBeforeBoost)
         withAnimation(.easeOut(duration: 0.15)) { isBoosting = false }
-        boostEndedAt = Date()
         scheduleAutoHide()
     }
 
@@ -477,16 +532,19 @@ struct LNVideoView: View {
                 bottomBar(engine, fullscreen: fullscreen, safe: safe)
             }
 
-            // 画面浮层按钮：只留右侧「旋转画面」
-            HStack {
-                Spacer(minLength: 0)
-                overlayCircle("rectangle.portrait.rotate", label: "旋转画面") {
-                    rotateDisplay()
-                    scheduleAutoHide()
+            // 画面浮层按钮：只留右侧「旋转画面」。内嵌小卡片不显示 ——
+            // 240pt 的卡片里转 90° 只会变成一个更小的竖条，没有意义。
+            if fullscreen {
+                HStack {
+                    Spacer(minLength: 0)
+                    overlayCircle("rectangle.portrait.rotate", label: "旋转画面") {
+                        rotateVideo()
+                        scheduleAutoHide()
+                    }
                 }
+                .padding(.leading, leadingInset(fullscreen, safe))
+                .padding(.trailing, trailingInset(fullscreen, safe))
             }
-            .padding(.leading, leadingInset(fullscreen, safe))
-            .padding(.trailing, trailingInset(fullscreen, safe))
 
             // 倍速面板：从右侧滑出（第二张截图）
             if showRatePanel {
@@ -666,20 +724,15 @@ struct LNVideoView: View {
         value == 1 ? "1x" : String(format: "%gx", value)
     }
 
-    /// 在横屏与竖屏之间切换。
+    /// 把画面本身转 90°（0 → 90 → 180 → 270 循环）。
     ///
-    /// 走 `requestGeometryUpdate`：App 的 `supportedInterfaceOrientationsFor` 返回
-    /// `ReaderScreenOrientation.supportedOrientations`（默认 `.allButUpsideDown`），
-    /// 两种方向都在允许范围内，所以这个请求能生效；若用户在阅读设置里锁了单方向，
-    /// 请求会被系统忽略，这是预期行为。
-    private func rotateDisplay() {
-        guard let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }) else { return }
-        let isLandscape = scene.effectiveGeometry.interfaceOrientation.isLandscape
-        let target: UIInterfaceOrientationMask = isLandscape ? .portrait : .landscape
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { _ in }
-        scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+    /// 早先这里走的是 `requestGeometryUpdate`，那是**转设备**：整个 App 的窗口方向
+    /// 都会跟着变，退出全屏后阅读页还是横的。用户要的是「画面转」，所以只对画面层
+    /// 做 `rotationEffect`，并在旋转后交换宽高，保证转完仍然铺满。
+    private func rotateVideo() {
+        withAnimation(.easeInOut(duration: 0.22)) {
+            videoRotation = (videoRotation + 90) % 360
+        }
     }
 
     private func bottomBar(_ engine: LNAetherEngine, fullscreen: Bool, safe: EdgeInsets) -> some View {
@@ -1251,10 +1304,16 @@ struct LNScrubBar: View {
 /// 系统音量的读写。
 ///
 /// iOS 没有公开的「设置音量」API（`AVAudioSession.outputVolume` 是只读的），
-/// 通用做法是往窗口里塞一个屏幕外的 `MPVolumeView`，取它内部的 `UISlider` 赋值。
-/// 第一次调用时建一次，之后复用。
+/// 唯一可行的公开路径是往窗口里挂一个 `MPVolumeView`，改它内部 `UISlider` 的值。
+///
+/// 上一版三个坑，这次都补上：
+///   1. `MPVolumeView` 必须真的在 window 层级里、且 frame 非零，否则子视图里的
+///      slider 根本不会被创建 —— 之前把 frame 丢到 -2000 拿不到，音量就完全没反应。
+///   2. slider 不是 `subviews` 的第一层，要递归找。
+///   3. 只改 `value` 在部分系统版本不会下发到系统音量，要补一次 `.valueChanged`。
 @MainActor
 private enum LNSystemVolume {
+    private static var host: MPVolumeView?
     private static var slider: UISlider?
 
     static var current: Float {
@@ -1262,17 +1321,47 @@ private enum LNSystemVolume {
     }
 
     static func set(_ value: Float) {
-        if slider == nil {
-            let host = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 20, height: 20))
+        let clamped = max(0, min(1, value))
+        if slider == nil { attach() }
+        guard let slider else { return }
+        slider.value = clamped
+        slider.sendActions(for: .valueChanged)
+    }
+
+    private static func attach() {
+        if host == nil {
+            let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+            view.showsRouteButton = false
+            // 贴在窗口左上角、几乎透明：必须有可见区域才会真正布局出 slider，
+            // 完全挪到屏幕外反而拿不到子视图。
+            view.alpha = 0.01
+            view.isUserInteractionEnabled = false
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             if let window = scenes.first(where: { $0.activationState == .foregroundActive })?.windows.first
                 ?? scenes.first?.windows.first {
-                window.addSubview(host)
-                host.layoutIfNeeded()
+                window.addSubview(view)
             }
-            slider = host.subviews.compactMap { $0 as? UISlider }.first
+            host = view
         }
-        slider?.value = max(0, min(1, value))
+        host?.layoutIfNeeded()
+        slider = findSlider(host)
+        // 首次布局可能还没产出 slider，补一次
+        if slider == nil {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                host?.layoutIfNeeded()
+                if slider == nil { slider = findSlider(host) }
+            }
+        }
+    }
+
+    private static func findSlider(_ view: UIView?) -> UISlider? {
+        guard let view else { return nil }
+        for sub in view.subviews {
+            if let slider = sub as? UISlider { return slider }
+            if let found = findSlider(sub) { return found }
+        }
+        return nil
     }
 }
 
