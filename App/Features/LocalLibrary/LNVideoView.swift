@@ -248,16 +248,14 @@ struct LNVideoView: View {
             //
             // 只在全屏挂：内嵌小卡片嵌在阅读页的 ScrollView 里，`minimumDistance: 0`
             // 会跟页面滚动抢手势，上下滑视频就变成调亮度了。
-            GeometryReader { geo in
-                if fullscreen {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .gesture(surfaceGesture(size: geo.size))
-                } else {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { toggleControls() }
-                }
+            if fullscreen {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(surfaceGesture())
+            } else {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { toggleControls() }
             }
 
             // 长按 2 倍速的提示：截图里是顶部居中的胶囊「▶ 2× 快进中」
@@ -311,6 +309,17 @@ struct LNVideoView: View {
         return EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
     }
 
+    /// 当前窗口的物理尺寸（宽高随界面方向走）。
+    ///
+    /// 手势用 `.global` 坐标空间，`location` 的量纲就是窗口坐标，所以分区一律拿这个宽度算。
+    /// 用窗口而不是 `UIScreen`：`fullScreenCover` 里的 `.global` 原点就是窗口左上角。
+    private var screenSize: CGSize {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = scenes.first(where: { $0.activationState == .foregroundActive })?.windows.first
+                ?? scenes.first?.windows.first else { return UIScreen.main.bounds.size }
+        return window.bounds.size
+    }
+
     /// 全屏左右留白：常规边距与「安全区 + 12」取大者（刘海在左右两侧）。
     private func leadingInset(_ fullscreen: Bool, _ safe: EdgeInsets) -> CGFloat {
         fullscreen ? max(Metrics.horizontalFullscreen, safe.leading + 12) : Metrics.horizontalInline
@@ -335,8 +344,14 @@ struct LNVideoView: View {
     ///   - 按下后 0.2 秒没动 → 长按（2 倍速）
     ///   - 移动超过 10pt → 左半屏亮度 / 右半屏音量，长按作废
     ///   - 没动、没长按就抬手 → 单击（切换控制层）/ 双击（中央暂停、两侧 ±10 秒）
-    private func surfaceGesture(size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+    ///
+    /// **坐标空间用 `.global`**：界面旋转走的是 `rotationEffect`，它套在手势层外面，
+    /// 于是 `.local` 给出的坐标轴会跟着转 —— 转 90° 后按 x 分区实测变成了上下分区。
+    /// 全局坐标是窗口的物理坐标，与任何 `rotationEffect` 无关，转多少度都按屏幕左右算。
+    /// 所以左右分三区、左右半屏选亮度还是音量、上滑加下滑减，全部用全局坐标，
+    /// 旋转前后行为一致。
+    private func surfaceGesture() -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
                 if dragAnchor == nil {
                     dragAnchor = DragAnchor(y: value.startLocation.y, value: 0, kind: .brightness)
@@ -361,7 +376,7 @@ struct LNVideoView: View {
                 if isBoosting { endBoost() }
                 if !isLeveling {
                     isLeveling = true
-                    let kind: HUDKind = value.startLocation.x < size.width / 2 ? .brightness : .volume
+                    let kind: HUDKind = value.startLocation.x < screenSize.width / 2 ? .brightness : .volume
                     let start: Float = kind == .brightness
                         ? Float(UIScreen.main.brightness)
                         : LNSystemVolume.current
@@ -395,7 +410,7 @@ struct LNVideoView: View {
                     scheduleHUDHide()
                     scheduleAutoHide()
                 } else if !wasLongPress {
-                    handleSurfaceTap(at: value.location, size: size)
+                    handleSurfaceTap(at: value.location)
                 }
             }
     }
@@ -404,13 +419,13 @@ struct LNVideoView: View {
     ///
     /// 单击要等一下（320ms）才能确认不是双击，所以延迟执行；这期间来了第二次点击
     /// 就取消单击，改走双击。
-    private func handleSurfaceTap(at location: CGPoint, size: CGSize) {
+    private func handleSurfaceTap(at location: CGPoint) {
         let now = Date()
         if let last = lastTapAt, now.timeIntervalSince(last) < 0.32 {
             lastTapAt = nil
             pendingTapTask?.cancel()
             pendingTapTask = nil
-            performDoubleTap(at: location, size: size)
+            performDoubleTap(at: location)
             return
         }
         lastTapAt = now
@@ -424,16 +439,17 @@ struct LNVideoView: View {
     }
 
     /// 双击：中间暂停/播放，左侧后退 10 秒，右侧前进 10 秒。
-    private func performDoubleTap(at location: CGPoint, size: CGSize) {
-        // 画面转 90° 后，视觉上的左右对应视图坐标的 y 轴
-        let turned = videoRotation % 180 != 0
-        let along = turned ? location.y : location.x
-        let extent = turned ? size.height : size.width
-        let third = extent / 3
+    ///
+    /// `location` 是全局（屏幕）坐标，所以**不随界面旋转**：转 90° 之后，
+    /// 屏幕左边仍然算「后退」，右边仍然算「前进」。早先按局部 y 轴判断，
+    /// 转完就变成上下分区了。
+    private func performDoubleTap(at location: CGPoint) {
+        let width = screenSize.width
+        let third = width / 3
 
-        if along < third {
+        if location.x < third {
             skip(by: -10)
-        } else if along > extent - third {
+        } else if location.x > width - third {
             skip(by: 10)
         } else if let engine {
             togglePlayback(engine, fullscreen: true)
