@@ -93,6 +93,12 @@ struct LNVideoView: View {
     @State private var didLongPress = false
     /// 这次按下是否已经转入亮度/音量滑动
     @State private var isLeveling = false
+    /// 控件动作屏蔽截止时间。
+    ///
+    /// 全屏时上面挂了一个「和子视图并行识别」的长按兜底手势（见 `boostHoldGesture`），
+    /// 好处是手指落在按钮/进度条上也能 0.2 秒加速；代价是长按抬手时那个按钮也会收到一次触发。
+    /// 长按开始后到这里记一个截止时间，按钮动作入口一律先查它。
+    @State private var controlSuppressUntil: Date?
 
     /// 画面旋转角度（0 / 90 / 180 / 270），只转播放界面，不动设备方向
     @State private var videoRotation: Int = 0
@@ -333,6 +339,9 @@ struct LNVideoView: View {
     /// 手势层不参与旋转，由 `playerArea` 自己保证。
     private func fullscreenArea(_ engine: LNAetherEngine) -> some View {
         playerArea(engine, fullscreen: true)
+            // 长按兜底：和子视图并行识别，按在按钮 / 进度条上也能加速。
+            // 只挂全屏 —— 内嵌卡片嵌在阅读页 ScrollView 里，挂上去会跟页面滚动打架。
+            .simultaneousGesture(boostHoldGesture, including: .all)
             .ignoresSafeArea()
             .statusBar(hidden: true)
             .preferredColorScheme(.dark)
@@ -634,6 +643,8 @@ struct LNVideoView: View {
         engine.setRate(2.0)
         // 不用 withAnimation：那会开一个覆盖整棵旋转层的事务，横屏时反而更慢
         isBoosting = true
+        // 兜底手势和按钮是并行识别的：长按抬手时按钮还会收到一次触发，先把动作挡掉
+        controlSuppressUntil = Date().addingTimeInterval(10)
         hideTask?.cancel()
     }
 
@@ -643,7 +654,44 @@ struct LNVideoView: View {
         rateChangeAt = Date()
         engine?.setRate(rateBeforeBoost)
         isBoosting = false
+        // 抬手后多挡 0.35 秒：按钮的 action 可能比这里的 onEnded 晚一拍到
+        controlSuppressUntil = Date().addingTimeInterval(0.35)
         scheduleAutoHide()
+    }
+
+    /// 长按加速的兜底手势（只在全屏挂）。
+    ///
+    /// 手势层（`playerArea` 的②）在控件层下面，手指落在按钮 / 进度条 / 底栏渐变上时，
+    /// 触摸被上层吃掉，0.2 秒长按根本不会开始 —— 竖屏时控件占屏幕上下两条，手指习惯落在
+    /// 中间，感觉不出来；界面转 90°（横屏）后控件变成屏幕左右两条，手自然就按在那儿，
+    /// 于是「横屏长按要等半天才有反应」。
+    ///
+    /// 这里用 `simultaneousGesture(including: .all)` 挂在最外层：它和子视图的手势**并行**识别，
+    /// 按在按钮上照样 0.2 秒触发加速，而按钮本身不会被禁用（靠 `controlSuppressUntil` 挡动作）。
+    /// 后半段接一个 `DragGesture` 只是为了拿到「抬手」这一刻 —— `LongPressGesture` 自己
+    /// 只在识别成功时回调，没有抬起事件。
+    private var boostHoldGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.2, maximumDistance: 12)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                guard case .second(true, _) = value else { return }
+                didLongPress = true
+                beginBoost()
+            }
+            .onEnded { _ in
+                endBoost()
+            }
+    }
+
+    /// 长按加速期间（含抬手后 0.35 秒）屏蔽控件动作。
+    ///
+    /// `isBoosting` 覆盖「按住中」整段（可能按很久），时间戳覆盖「抬手那一刻」——
+    /// 按钮的 action 可能比 `endBoost` 的 `onEnded` 早到（那时 `isBoosting` 还是 true）
+    /// 也可能晚到（靠 0.35 秒窗口）。
+    private var controlsSuppressed: Bool {
+        if isBoosting { return true }
+        guard let until = controlSuppressUntil else { return false }
+        return Date() < until
     }
 
     // MARK: - 前后台恢复
@@ -667,12 +715,13 @@ struct LNVideoView: View {
     /// 这一版是极简线框风：无底色块、无胶囊，只有图标与文字。
     private enum Metrics {
         /// 左右边距：截图里 ✕ 中心距左边缘约 3.6% 宽。
-        /// 上下栏要求「再往边缘贴」，所以侧边收到 16，上下只留安全区 + 2。
+        /// 上下栏要求「一直往边缘贴」，所以上下不再加额外量，直接压在安全区沿上
+        /// （竖屏 = 灵动岛下沿 / home indicator 上沿，横屏 = 0）。
         static let horizontalFullscreen: CGFloat = 16
         static let horizontalInline: CGFloat = 12
-        static let bottomFullscreen: CGFloat = 4
+        static let bottomFullscreen: CGFloat = 2
         static let bottomInline: CGFloat = 8
-        static let topFullscreen: CGFloat = 4
+        static let topFullscreen: CGFloat = 2
         static let topInline: CGFloat = 6
 
         /// 进度条行与按钮行之间
@@ -719,6 +768,7 @@ struct LNVideoView: View {
                 HStack {
                     Spacer(minLength: 0)
                     overlayCircle("rectangle.portrait.rotate", label: "旋转画面") {
+                        guard !controlsSuppressed else { return }
                         rotateVideo()
                         scheduleAutoHide()
                     }
@@ -755,7 +805,7 @@ struct LNVideoView: View {
     }
 
     private func topBar(_ engine: LNAetherEngine, fullscreen: Bool, safe: EdgeInsets) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 2) {
             // 全屏时系统状态栏被隐藏（`.statusBar(hidden: true)`），这里自绘一条：
             // 左上时间、右上实时网速 + 电量。内嵌小卡片不显示（系统状态栏还在，加进去太挤）。
             if fullscreen {
@@ -764,6 +814,8 @@ struct LNVideoView: View {
 
             HStack(spacing: 10) {
                 Button {
+                    // 长按加速期间与按钮并行识别，抬手时按钮会收到一次触发 —— 挡掉
+                    guard !controlsSuppressed else { return }
                     closePlayer(engine, fullscreen: fullscreen)
                 } label: {
                     Image(systemName: "xmark")
@@ -790,7 +842,7 @@ struct LNVideoView: View {
         }
         .padding(.leading, leadingInset(fullscreen, safe))
         .padding(.trailing, trailingInset(fullscreen, safe))
-        .padding(.top, fullscreen ? max(Metrics.topFullscreen, safe.top + 2) : Metrics.topInline)
+        .padding(.top, fullscreen ? max(Metrics.topFullscreen, safe.top) : Metrics.topInline)
     }
 
     /// 画面上的圆形浮层按钮（旋转）。截图里是半透明灰底 + 细亮边。
@@ -866,6 +918,7 @@ struct LNVideoView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Self.rateOptions, id: \.self) { value in
                 Button {
+                    guard !controlsSuppressed else { return }
                     rate = value
                     rateChangeAt = Date()
                     // 先把速率交给内核，再收面板：两者同一帧做会在主线程上抢，
@@ -1005,6 +1058,7 @@ struct LNVideoView: View {
 
             HStack(spacing: 26) {
                 Button {
+                    guard !controlsSuppressed else { return }
                     togglePlayback(engine, fullscreen: fullscreen)
                 } label: {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
@@ -1025,6 +1079,7 @@ struct LNVideoView: View {
 
                 // 字幕：常显（同目录没有字幕时点开也会说明）
                 Button {
+                    guard !controlsSuppressed else { return }
                     withAnimation(.easeOut(duration: 0.18)) {
                         showSubtitlePanel.toggle()
                         showRatePanel = false
@@ -1041,6 +1096,7 @@ struct LNVideoView: View {
                 .accessibilityLabel("字幕")
 
                 Button {
+                    guard !controlsSuppressed else { return }
                     withAnimation(.easeOut(duration: 0.18)) {
                         showRatePanel.toggle()
                         showSubtitlePanel = false
@@ -1059,11 +1115,13 @@ struct LNVideoView: View {
         }
         .padding(.leading, leadingInset(fullscreen, safe))
         .padding(.trailing, trailingInset(fullscreen, safe))
-        .padding(.bottom, fullscreen ? max(Metrics.bottomFullscreen, safe.bottom + 2) : Metrics.bottomInline)
-        .padding(.top, 24)
+        .padding(.bottom, fullscreen ? max(Metrics.bottomFullscreen, safe.bottom) : Metrics.bottomInline)
+        .padding(.top, 16)
         .background(
+            // 渐变只是视觉：不参与命中测试，否则这一整条会吃掉点击 / 长按
             LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.72)],
                            startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
         )
     }
 
