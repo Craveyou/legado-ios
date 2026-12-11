@@ -352,11 +352,11 @@ struct LNVideoView: View {
 
     /// 全屏左右留白：常规边距与「安全区 + 12」取大者（刘海在左右两侧）。
     private func leadingInset(_ fullscreen: Bool, _ safe: EdgeInsets) -> CGFloat {
-        fullscreen ? max(Metrics.horizontalFullscreen, safe.leading + 12) : Metrics.horizontalInline
+        fullscreen ? max(Metrics.horizontalFullscreen, safe.leading + 8) : Metrics.horizontalInline
     }
 
     private func trailingInset(_ fullscreen: Bool, _ safe: EdgeInsets) -> CGFloat {
-        fullscreen ? max(Metrics.horizontalFullscreen, safe.trailing + 12) : Metrics.horizontalInline
+        fullscreen ? max(Metrics.horizontalFullscreen, safe.trailing + 8) : Metrics.horizontalInline
     }
 
     // MARK: - 手势：点击 / 亮度音量 / 长按倍速
@@ -596,30 +596,34 @@ struct LNVideoView: View {
         }
     }
 
-    /// 长按提示胶囊（照截图）：`▶ 2× 快进中`，顶部居中。
+    /// 长按提示胶囊（照截图）：`▶ 2× 快进中`，顶部居中，位置比顶栏低一档。
+    ///
+    /// 常驻在层级里、只切 `.opacity`，而不是 `if isBoosting` 插入/移除：
+    ///   * 插入/移除会触发一次 layout + transition，而这一层在旋转态下是**转过 90° 的子树**，
+    ///     重新布局要连带重算整棵旋转层，帧成本比正着摆高 —— 表现就是「横屏时胶囊出现得更慢」
+    ///   * 淡入淡出用挂在自己身上的 `.animation`，不再开全局 `withAnimation` 事务
     @ViewBuilder
     private func boostBadge(safe: EdgeInsets) -> some View {
-        if isBoosting {
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 10, weight: .bold))
-                    Text("2×")
-                        .font(.system(size: 15, weight: .bold))
-                    Text("快进中")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.72))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(Color.black.opacity(0.55)))
-                .padding(.top, max(14, safe.top + 8))
-                Spacer(minLength: 0)
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 10, weight: .bold))
+                Text("2×")
+                    .font(.system(size: 15, weight: .bold))
+                Text("快进中")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.72))
             }
-            .allowsHitTesting(false)
-            .transition(.opacity)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(Color.black.opacity(0.55)))
+            .padding(.top, max(60, safe.top + 48))
+            Spacer(minLength: 0)
         }
+        .opacity(isBoosting ? 1 : 0)
+        .allowsHitTesting(false)
+        .animation(.easeOut(duration: 0.1), value: isBoosting)
     }
 
     /// 长按开始：临时把倍速顶到 2x（暂停时长按不生效，跟主流播放器一致）。
@@ -628,7 +632,8 @@ struct LNVideoView: View {
         rateBeforeBoost = rate
         rateChangeAt = Date()
         engine.setRate(2.0)
-        withAnimation(.easeOut(duration: 0.12)) { isBoosting = true }
+        // 不用 withAnimation：那会开一个覆盖整棵旋转层的事务，横屏时反而更慢
+        isBoosting = true
         hideTask?.cancel()
     }
 
@@ -637,7 +642,7 @@ struct LNVideoView: View {
         guard isBoosting else { return }
         rateChangeAt = Date()
         engine?.setRate(rateBeforeBoost)
-        withAnimation(.easeOut(duration: 0.15)) { isBoosting = false }
+        isBoosting = false
         scheduleAutoHide()
     }
 
@@ -661,12 +666,13 @@ struct LNVideoView: View {
     /// 与上一版（照 Plozz 的 60/48 边距 + 玻璃胶囊）是两套完全不同的设计，
     /// 这一版是极简线框风：无底色块、无胶囊，只有图标与文字。
     private enum Metrics {
-        /// 左右边距：截图里 ✕ 中心距左边缘约 3.6% 宽
-        static let horizontalFullscreen: CGFloat = 28
+        /// 左右边距：截图里 ✕ 中心距左边缘约 3.6% 宽。
+        /// 上下栏要求「再往边缘贴」，所以侧边收到 16，上下只留安全区 + 2。
+        static let horizontalFullscreen: CGFloat = 16
         static let horizontalInline: CGFloat = 12
-        static let bottomFullscreen: CGFloat = 16
+        static let bottomFullscreen: CGFloat = 4
         static let bottomInline: CGFloat = 8
-        static let topFullscreen: CGFloat = 12
+        static let topFullscreen: CGFloat = 4
         static let topInline: CGFloat = 6
 
         /// 进度条行与按钮行之间
@@ -784,7 +790,7 @@ struct LNVideoView: View {
         }
         .padding(.leading, leadingInset(fullscreen, safe))
         .padding(.trailing, trailingInset(fullscreen, safe))
-        .padding(.top, fullscreen ? max(Metrics.topFullscreen, safe.top + 6) : Metrics.topInline)
+        .padding(.top, fullscreen ? max(Metrics.topFullscreen, safe.top + 2) : Metrics.topInline)
     }
 
     /// 画面上的圆形浮层按钮（旋转）。截图里是半透明灰底 + 细亮边。
@@ -1053,7 +1059,7 @@ struct LNVideoView: View {
         }
         .padding(.leading, leadingInset(fullscreen, safe))
         .padding(.trailing, trailingInset(fullscreen, safe))
-        .padding(.bottom, fullscreen ? max(Metrics.bottomFullscreen, safe.bottom + 6) : Metrics.bottomInline)
+        .padding(.bottom, fullscreen ? max(Metrics.bottomFullscreen, safe.bottom + 2) : Metrics.bottomInline)
         .padding(.top, 24)
         .background(
             LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.72)],
