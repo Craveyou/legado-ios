@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.67",
+          "buildVersion": "154",
+          "date": "2026-12-11",
+          "localizedDescription": "b154：播放控制层按 Plozz 的形态重做 —— 圆形玻璃按钮（关闭/全屏/±10 秒/播放暂停）、文件名标题 + 倍速·更多胶囊、3pt 细进度条（左已播右剩余）、左下「信息」面板；播放中 4 秒自动隐藏控制层，点画面唤回，暂停时常显。请验：进全屏后控制层是否 4 秒淡出、点画面能否唤回、拖动进度条松手是否精准定位、倍速与字幕菜单。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b154/Legado-xiaohuanxiong-ios26-b154-unsigned.ipa",
+          "size": 19714872,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.66",
           "buildVersion": "153",
           "date": "2026-12-11",
