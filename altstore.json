@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.70",
+          "buildVersion": "157",
+          "date": "2026-12-11",
+          "localizedDescription": "b157：修 b156 真机反馈的三处问题。① 音量手势完全没反应 —— MPVolumeView 之前被放在屏幕外，内部 slider 从未创建，现在挂进窗口并递归查找；② 长按 2 倍速不恢复 / 误触 —— 点击、拖动、长按三个手势抢识别，改成一个手势自己分派；③ 旋转画面变成全局旋转 —— 原来调的是转设备方向，现在只转画面层。请验：右半屏上下滑能否调音量并看到 HUD、长按画面是否出现「2× 快进中」且抬手恢复原速、点旋转按钮是否只有画面转 90°（阅读页不动）。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b157/Legado-xiaohuanxiong-ios26-b157-unsigned.ipa",
+          "size": 19752910,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.69",
           "buildVersion": "156",
           "date": "2026-12-11",
