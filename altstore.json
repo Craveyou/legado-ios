@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.71",
+          "buildVersion": "158",
+          "date": "2026-12-11",
+          "localizedDescription": "b158：旋转改为转整个播放界面（画面 + 进度条 + 按钮一起转 90°，背后阅读页与窗口方向不动）；长按 2 倍速触发时间 0.4 秒 → 0.2 秒；新增双击手势（中间暂停/播放、左侧后退 10 秒、右侧前进 10 秒，两侧带提示）；字幕按钮常显在底部按钮行。请验：点旋转后整个播放界面是否整体转 90° 且退出后阅读页不变、长按是否 0.2 秒就出「2× 快进中」、双击三区域行为、字幕图标能否打开列表。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b158/Legado-xiaohuanxiong-ios26-b158-unsigned.ipa",
+          "size": 19768042,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.70",
           "buildVersion": "157",
           "date": "2026-12-11",
