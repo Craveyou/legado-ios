@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.77",
+          "buildVersion": "164",
+          "date": "2026-12-11",
+          "localizedDescription": "b164：① 旋转按钮改为只转 90°、再点一次直接还原（原先 0→90→180→270 四档，想回正位得按三次）；② 长按 2 倍速的胶囊重新定位——竖屏落在灵动岛下沿再让 6pt（原在标题行下方一大截），横屏（旋转态）贴在顶栏上；③ 上下栏继续压向边缘——竖向安全区不再是死线，顶栏由 59 收到 33、底栏由 34 收到 20（灵动岛与 home indicator 只占屏幕中间一条，两栏都是左右贴边内容）。请验：点旋转只转一次、再点回到原状；竖屏长按胶囊是否就在岛下；旋转后长按胶囊是否贴在上方栏；上下栏是否更贴边。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b164/Legado-xiaohuanxiong-ios26-b164-unsigned.ipa",
+          "size": 19776802,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.76",
           "buildVersion": "163",
           "date": "2026-12-11",
