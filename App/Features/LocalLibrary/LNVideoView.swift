@@ -258,10 +258,11 @@ struct LNVideoView: View {
 
             // ② 手势层：**永远不旋转**，铺满整屏。
             //
-            // 这是本轮的关键改动。早先手势层和画面一起被 rotationEffect 转过，
-            // 旋转 90° 之后它的坐标轴、命中区域都跟着歪了：左右分区变成上下分区，
-            // 屏幕边缘一段还点不到（旋转只改渲染不改布局框，命中范围仍是横着的那条）。
-            // 把它从旋转层里摘出来，坐标系就恒等于屏幕坐标，转多少度都不受影响。
+            // 这是本轮的关键改动。旋转变换只作用在①③两层，所以这一层拿到的是
+            // **屏幕物理坐标**（稳、不受 rotationEffect 影响）。但用户看的是转过 90° 的界面，
+            // 所以分区前必须用 `interfacePoint(_:in:)` 换算回界面坐标系 ——
+            // 否则转完之后左右还是屏幕的左右，用户转着手机看，感觉到就是「上/下」。
+            // 命中区域铺满整屏，边缘也点得到。
             //
             // 只在全屏挂：内嵌小卡片嵌在阅读页的 ScrollView 里，`minimumDistance: 0`
             // 会跟页面滚动抢手势，上下滑视频就变成调亮度了。
@@ -363,6 +364,35 @@ struct LNVideoView: View {
     /// 手指移动多少算「在滑」而不是「在按」。
     private static let dragSlop: CGFloat = 10
 
+    /// 屏幕坐标 → 界面坐标。
+    ///
+    /// 手势层不在旋转层里（见 `playerArea` 的②），拿到的是屏幕物理坐标；
+    /// 用户看到的却是转过 `videoRotation` 度的界面。所以分区前必须换算回来，
+    /// 不然转 90° 之后「左/右」还是屏幕的左/右 —— 用户把手机横过来看，
+    /// 感觉就是「上/下」，也就是之前几版一直对不上的原因。
+    ///
+    /// `rotationEffect` 的正角度是**顺时针**（iOS 的 y 轴朝下），所以：
+    ///   - 90°：界面的左边落在屏幕顶部，界面 y 轴落在屏幕 -x 方向
+    ///   - 180°：x、y 都取反
+    ///   - 270°：界面的左边落在屏幕底部
+    private func interfacePoint(_ p: CGPoint, in size: CGSize) -> CGPoint {
+        switch videoRotation {
+        case 90:
+            return CGPoint(x: p.y, y: size.width - p.x)
+        case 180:
+            return CGPoint(x: size.width - p.x, y: size.height - p.y)
+        case 270:
+            return CGPoint(x: size.height - p.y, y: p.x)
+        default:
+            return p
+        }
+    }
+
+    /// 界面（未旋转时）的宽度：转 90 / 270 度时等于屏幕高度。
+    private func interfaceWidth(_ size: CGSize) -> CGFloat {
+        videoRotation % 180 != 0 ? size.height : size.width
+    }
+
     /// 画面上的统一手势。
     ///
     /// 用**一个** `DragGesture(minimumDistance: 0)` 自己分派所有意图，而不是把
@@ -374,14 +404,16 @@ struct LNVideoView: View {
     ///   - 移动超过 10pt → 左半屏亮度 / 右半屏音量，长按作废
     ///   - 没动、没长按就抬手 → 单击（切换控制层）/ 双击（中央暂停、两侧 ±10 秒）
     ///
-    /// **坐标空间用默认的 `.local`**：这一层已经不在旋转层里了（见 `playerArea` 的②），
-    /// 它的局部坐标就是屏幕坐标，所以直接按 x 分左右即可，不需要换轴、也不需要全局坐标。
-    /// 之前换轴、改 `.global` 都是在「手势层跟着画面一起转」的前提下打补丁，方向永远对不上。
+    /// **坐标空间用默认的 `.local`**：这一层不在旋转层里（见 `playerArea` 的②），
+    /// 局部坐标就是屏幕物理坐标。凡是「左边还是右边」「往上还是往下」的判断，
+    /// 都先用 `interfacePoint(_:in:)` 换算成界面坐标再比 —— 否则界面转 90° 之后
+    /// 分区还是按屏幕走，用户横着拿手机就是上下分区。
     private func surfaceGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
+                let startPoint = interfacePoint(value.startLocation, in: size)
                 if dragAnchor == nil {
-                    dragAnchor = DragAnchor(y: value.startLocation.y, value: 0, kind: .brightness)
+                    dragAnchor = DragAnchor(y: startPoint.y, value: 0, kind: .brightness)
                     isLeveling = false
                     didLongPress = false
                     pressTask?.cancel()
@@ -403,11 +435,11 @@ struct LNVideoView: View {
                 if isBoosting { endBoost() }
                 if !isLeveling {
                     isLeveling = true
-                    let kind: HUDKind = value.startLocation.x < size.width / 2 ? .brightness : .volume
+                    let kind: HUDKind = startPoint.x < interfaceWidth(size) / 2 ? .brightness : .volume
                     let start: Float = kind == .brightness
                         ? Float(UIScreen.main.brightness)
                         : LNSystemVolume.current
-                    dragAnchor = DragAnchor(y: value.startLocation.y, value: start, kind: kind)
+                    dragAnchor = DragAnchor(y: startPoint.y, value: start, kind: kind)
                     hudTask?.cancel()
                     hideTask?.cancel()
                     withAnimation(.easeOut(duration: 0.12)) {
@@ -416,7 +448,9 @@ struct LNVideoView: View {
                     }
                 }
                 guard let anchor = dragAnchor else { return }
-                let delta = Float((anchor.y - value.location.y) / 300)
+                // 界面坐标里「上滑」才是加：转 90° 后屏幕的横向滑动对应界面的纵向
+                let now = interfacePoint(value.location, in: size)
+                let delta = Float((anchor.y - now.y) / 300)
                 let next = min(max(anchor.value + delta, 0), 1)
                 hudValue = next
                 switch anchor.kind {
@@ -467,14 +501,16 @@ struct LNVideoView: View {
 
     /// 双击：中间暂停/播放，左侧后退 10 秒，右侧前进 10 秒。
     ///
-    /// 手势层不参与旋转（见 `playerArea` 的②），所以 `location` 的 x 恒等于屏幕左右，
-    /// 按屏幕三等分就行 —— 界面转 90° 也不影响。
+    /// 「左/右」指**界面**的左右，不是屏幕的左右：把触摸点换算回界面坐标再三等分，
+    /// 这样界面转 90° 之后，用户横着拿手机仍然是在自己看到的左 / 中 / 右三块上双击。
     private func performDoubleTap(at location: CGPoint, size: CGSize) {
-        let third = size.width / 3
+        let point = interfacePoint(location, in: size)
+        let width = interfaceWidth(size)
+        let third = width / 3
 
-        if location.x < third {
+        if point.x < third {
             skip(by: -10)
-        } else if location.x > size.width - third {
+        } else if point.x > width - third {
             skip(by: 10)
         } else if let engine {
             togglePlayback(engine, fullscreen: true)
@@ -722,12 +758,7 @@ struct LNVideoView: View {
 
             HStack(spacing: 10) {
                 Button {
-                    hideTask?.cancel()
-                    if fullscreen {
-                        showFullscreen = false
-                    } else {
-                        showFullscreen = true
-                    }
+                    closePlayer(engine, fullscreen: fullscreen)
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: Metrics.closeGlyph, weight: .semibold))
@@ -736,7 +767,7 @@ struct LNVideoView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(fullscreen ? "退出全屏" : "全屏")
+                .accessibilityLabel("关闭播放")
 
                 Text(item.fileName)
                     .font(.system(size: Metrics.titleFontSize, weight: .medium))
@@ -1255,6 +1286,33 @@ struct LNVideoView: View {
     }
 
     // MARK: - 收尾
+
+    /// ✕ 按钮：关闭播放。
+    ///
+    /// 语义就是「把这个视频关掉」—— 立刻暂停、把位置落盘，全屏时同时退出全屏回到章节。
+    /// 内嵌卡片上按它只暂停，不跳全屏（全屏入口是卡片下方那个「全屏」按钮，
+    /// 早先 ✕ 在内嵌态反而去开全屏，语义是反的）。
+    private func closePlayer(_ engine: LNAetherEngine, fullscreen: Bool) {
+        hideTask?.cancel()
+        hudTask?.cancel()
+        pressTask?.cancel()
+
+        if current > 0 {
+            LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
+        }
+
+        engine.pause()
+        isPlaying = false
+        isBoosting = false
+        showInfo = false
+        showRatePanel = false
+        showSubtitlePanel = false
+        controlsVisible = true
+
+        if fullscreen {
+            showFullscreen = false
+        }
+    }
 
     /// 彻底收掉播放：停引擎、放掉画面视图、把音频会话还回去。
     ///
