@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.72",
+          "buildVersion": "159",
+          "date": "2026-12-11",
+          "localizedDescription": "b159：修旋转后双击分区变成上下。根因是手势用的是局部坐标，而界面旋转套在手势层外面，局部轴跟着转了 90°，所以「左右分三区」实际变成了「上下分三区」。现在手势改用全局（窗口物理）坐标，转多少度都按屏幕左右算：左边双击后退 10 秒、右边前进 10 秒、中间暂停/播放。同源的亮度/音量分区也一并修好——原来旋转后变成上半屏亮度、下半屏音量且上下滑无效，现在是左半屏亮度、右半屏音量，上下滑始终生效。请验：全屏后点旋转，再双击屏幕左 / 中 / 右三处；旋转态下左半屏上下滑调亮度、右半屏上下滑调音量。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b159/Legado-xiaohuanxiong-ios26-b159-unsigned.ipa",
+          "size": 19766821,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.71",
           "buildVersion": "158",
           "date": "2026-12-11",
