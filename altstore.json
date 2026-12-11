@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.69",
+          "buildVersion": "156",
+          "date": "2026-12-11",
+          "localizedDescription": "b156：播放界面按截图重做（极简线框风：✕ + 标题 + 齿轮，画面右侧旋转圆钮，底部「已播 + 细轨 + 总时长」与「播放 / 原画 / 倍速」两行，倍速面板改右侧滑出）；新增全屏状态行（左上时间 + 右上实时网速与电量）、左半屏调亮度 / 右半屏调音量手势、长按 2 倍速并显示「▶ 2× 快进中」；修复切后台超 15 秒回来黑屏、拖动进度条松手回弹。请验：全屏状态行网速电量是否正常、左右半屏上下滑、长按画面 2 倍速胶囊、切出去 30 秒回来能否续播、大偏移拖动松手是否回弹。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b156/Legado-xiaohuanxiong-ios26-b156-unsigned.ipa",
+          "size": 19751471,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.68",
           "buildVersion": "155",
           "date": "2026-12-11",
