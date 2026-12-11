@@ -605,7 +605,13 @@ struct LNVideoView: View {
         }
     }
 
-    /// 长按提示胶囊（照截图）：`▶ 2× 快进中`，顶部居中，位置比顶栏低一档。
+    /// 长按提示胶囊（照截图）：`▶ 2× 快进中`，顶部居中。
+    ///
+    /// 位置分两种：
+    ///   * **竖屏**（界面没转）：压在灵动岛下沿，再让 6pt —— 不跟状态行挤在一起，也不浮在画面中间
+    ///   * **旋转态（横屏）**：贴在顶栏上。这一层跟着界面一起转，所以这里的 `top` 是**界面坐标**，
+    ///     用和 `topBar` 完全相同的表达式（`safe.top - topSafeBypass`）就能跟顶栏对齐；
+    ///     原来写死 60，转 90° 之后就是「离屏幕右边缘 60pt、竖直居中」，看着像浮在中途。
     ///
     /// 常驻在层级里、只切 `.opacity`，而不是 `if isBoosting` 插入/移除：
     ///   * 插入/移除会触发一次 layout + transition，而这一层在旋转态下是**转过 90° 的子树**，
@@ -613,6 +619,13 @@ struct LNVideoView: View {
     ///   * 淡入淡出用挂在自己身上的 `.animation`，不再开全局 `withAnimation` 事务
     @ViewBuilder
     private func boostBadge(safe: EdgeInsets) -> some View {
+        let turned = videoRotation % 180 != 0
+        // 与 topBar 的顶部内边距同源，保证旋转态下贴在顶栏上
+        let barTop = max(Metrics.topFullscreen, safe.top - Metrics.topSafeBypass)
+        let topPadding: CGFloat = turned
+            ? barTop + Metrics.boostBadgeBarInset
+            : max(Metrics.topFullscreen + 6, safe.top + 6)
+
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "play.fill")
@@ -627,7 +640,7 @@ struct LNVideoView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(Capsule().fill(Color.black.opacity(0.55)))
-            .padding(.top, max(60, safe.top + 48))
+            .padding(.top, topPadding)
             Spacer(minLength: 0)
         }
         .opacity(isBoosting ? 1 : 0)
@@ -715,14 +728,26 @@ struct LNVideoView: View {
     /// 这一版是极简线框风：无底色块、无胶囊，只有图标与文字。
     private enum Metrics {
         /// 左右边距：截图里 ✕ 中心距左边缘约 3.6% 宽。
-        /// 上下栏要求「一直往边缘贴」，所以上下不再加额外量，直接压在安全区沿上
-        /// （竖屏 = 灵动岛下沿 / home indicator 上沿，横屏 = 0）。
         static let horizontalFullscreen: CGFloat = 16
         static let horizontalInline: CGFloat = 12
         static let bottomFullscreen: CGFloat = 2
         static let bottomInline: CGFloat = 8
         static let topFullscreen: CGFloat = 2
         static let topInline: CGFloat = 6
+
+        /// 上下栏「越过安全区」的深度。
+        ///
+        /// 竖屏的安全区上沿是 59（灵动岛下方）、下沿 34（home indicator 上方），
+        /// 但灵动岛只占**屏幕中上方一列**、home indicator 只有底部中间一小条，
+        /// 而顶部两行（时间在左 / 网速电量在右，✕ 在左 / 齿轮在右）和底部按钮行
+        /// 都是左右贴边的内容 —— 中间那一列本来就是空的。
+        /// 所以整块可以安全地压进安全区这么多，视觉上才真的「贴边」。
+        static let topSafeBypass: CGFloat = 26
+        static let bottomSafeBypass: CGFloat = 14
+
+        /// 旋转态下长按胶囊相对顶栏再往下的距离：顶栏第一行是状态行（时间 / 网速 / 电量），
+        /// 让胶囊落在这条的下沿，正好「贴在顶栏上」而不压住标题文字。
+        static let boostBadgeBarInset: CGFloat = 22
 
         /// 进度条行与按钮行之间
         static let rowSpacing: CGFloat = 16
@@ -767,7 +792,8 @@ struct LNVideoView: View {
             if fullscreen {
                 HStack {
                     Spacer(minLength: 0)
-                    overlayCircle("rectangle.portrait.rotate", label: "旋转画面") {
+                    overlayCircle("rectangle.portrait.rotate",
+                                  label: videoRotation == 0 ? "旋转画面" : "还原画面") {
                         guard !controlsSuppressed else { return }
                         rotateVideo()
                         scheduleAutoHide()
@@ -842,7 +868,9 @@ struct LNVideoView: View {
         }
         .padding(.leading, leadingInset(fullscreen, safe))
         .padding(.trailing, trailingInset(fullscreen, safe))
-        .padding(.top, fullscreen ? max(Metrics.topFullscreen, safe.top) : Metrics.topInline)
+        .padding(.top, fullscreen
+                 ? max(Metrics.topFullscreen, safe.top - Metrics.topSafeBypass)
+                 : Metrics.topInline)
     }
 
     /// 画面上的圆形浮层按钮（旋转）。截图里是半透明灰底 + 细亮边。
@@ -1019,14 +1047,16 @@ struct LNVideoView: View {
         .padding(.vertical, 24)
     }
 
-    /// 把整个播放界面转 90°（0 → 90 → 180 → 270 循环）。
+    /// 把整个播放界面转 90°；再点一次直接还原（0 ↔ 90，不再循环 180 / 270）。
     ///
     /// 早先这里走的是 `requestGeometryUpdate`，那是**转设备**：整个 App 的窗口方向
     /// 都会跟着变，退出全屏后阅读页还是横的。现在只对播放界面做 `rotationEffect`，
     /// 画面、进度条、按钮一起转，窗口方向一概不动。
+    /// 只有两档 —— 转 180° 是画面倒过来、270° 是另一侧，实际没人这么用，
+    /// 多按几次还要绕回正位，不如一次点击就来回切换。
     private func rotateVideo() {
         withAnimation(.easeInOut(duration: 0.22)) {
-            videoRotation = (videoRotation + 90) % 360
+            videoRotation = videoRotation == 0 ? 90 : 0
         }
     }
 
@@ -1115,7 +1145,9 @@ struct LNVideoView: View {
         }
         .padding(.leading, leadingInset(fullscreen, safe))
         .padding(.trailing, trailingInset(fullscreen, safe))
-        .padding(.bottom, fullscreen ? max(Metrics.bottomFullscreen, safe.bottom) : Metrics.bottomInline)
+        .padding(.bottom, fullscreen
+                 ? max(Metrics.bottomFullscreen, safe.bottom - Metrics.bottomSafeBypass)
+                 : Metrics.bottomInline)
         .padding(.top, 16)
         .background(
             // 渐变只是视觉：不参与命中测试，否则这一整条会吃掉点击 / 长按
