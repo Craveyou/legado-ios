@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.68",
+          "buildVersion": "155",
+          "date": "2026-12-11",
+          "localizedDescription": "b155：控制层参数照 Plozz 源码逐项对齐 —— 全屏左右边距 60 / 底部 48、区块间距 18、进度条高 44、时间标签移到进度条下方；圆按钮与胶囊改用 iOS 26 原生液态玻璃；进度条重绘（轨道 12pt、已播段左圆右直、游标 8×32）；修复播放时控件不自动隐藏。请验：播放中 4 秒后控制层是否淡出、点画面能否唤回、玻璃按钮折射质感、进度条拖动松手定位。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b155/Legado-xiaohuanxiong-ios26-b155-unsigned.ipa",
+          "size": 19716831,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.67",
           "buildVersion": "154",
           "date": "2026-12-11",
