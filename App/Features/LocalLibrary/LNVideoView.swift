@@ -155,10 +155,13 @@ struct LNVideoView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { toggleControls() }
 
-            if controlsVisible || showInfo {
-                controls(engine, fullscreen: fullscreen)
-                    .transition(.opacity)
-            }
+            // 常驻不重建：Plozz 用 `.opacity` + `allowsHitTesting` 而不是从层级里移除，
+            // 这样淡出期间拖动状态不会丢，也不会因为重建产生一次闪烁。
+            controls(engine, fullscreen: fullscreen)
+                .opacity(controlsVisible || showInfo ? 1 : 0)
+                .allowsHitTesting(controlsVisible || showInfo)
+                .animation(.easeInOut(duration: 0.25), value: controlsVisible)
+                .animation(.easeInOut(duration: 0.25), value: showInfo)
         }
         .contentShape(Rectangle())
     }
@@ -171,6 +174,32 @@ struct LNVideoView: View {
     }
 
     // MARK: - 控制层
+
+    /// 控制层尺寸与曲线常量。
+    ///
+    /// **全部照搬 Plozz 的实测值**（`brandomoore/Plozz`，GPL-3.0，与本项目同许可），
+    /// 每条的出处写在注释里。以后要调手感只改这里，不要在各处散着改。
+    private enum Metrics {
+        /// Plozz: PlayerControls.swift:247 `horizontalMargin = 60`
+        /// 全屏（横屏 / iPad）时用原值；内嵌是 240pt 高的小卡片，用 60 会把内容宽度
+        /// 挤到不足一半，因此内嵌保留窄边距。
+        static let horizontalFullscreen: CGFloat = 60
+        static let horizontalInline: CGFloat = 16
+        /// Plozz: PlayerControls.swift:1027 `bottomMargin = 48`
+        static let bottomFullscreen: CGFloat = 48
+        static let bottomInline: CGFloat = 12
+        /// Plozz: `bottomCluster` 的 `VStack(spacing: 18)`
+        static let stackSpacing: CGFloat = 18
+        /// Plozz: `scrubberRow` 的 `VStack(spacing: 8)` / ScrubBar 高 44 / 时间行高 30
+        static let scrubRowSpacing: CGFloat = 8
+        static let scrubBarHeight: CGFloat = 44
+        static let timelineHeight: CGFloat = 30
+        /// 标题与右侧控件同一行，Plozz 用 `HStack(alignment: .bottom, spacing: 32)`
+        static let titleRowSpacing: CGFloat = 32
+
+        /// Plozz: `PlaybackControlsInactivity.defaultGrace`（策略注释写作 "the 4s"）
+        static let inactivityGrace: Double = 4.0
+    }
 
     private func controls(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
         ZStack {
@@ -206,7 +235,7 @@ struct LNVideoView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, fullscreen ? Metrics.horizontalFullscreen : Metrics.horizontalInline)
         .padding(.top, fullscreen ? 16 : 8)
     }
 
@@ -242,8 +271,11 @@ struct LNVideoView: View {
     }
 
     private func bottomBar(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
+        // 结构照 Plozz 的 `bottomCluster`：
+        //   标题行（标题在左、控件在右，底对齐）→ 进度条 → 时间行
+        // 时间标签在进度条**下方**，不是两侧 —— 这是上一版跟它对不上的原因之一。
+        VStack(alignment: .leading, spacing: Metrics.stackSpacing) {
+            HStack(alignment: .bottom, spacing: Metrics.titleRowSpacing) {
                 Text(item.fileName)
                     .font(.headline)
                     .foregroundStyle(.white)
@@ -299,32 +331,31 @@ struct LNVideoView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(
-                    ZStack {
-                        Capsule().fill(.ultraThinMaterial)
-                        Capsule().fill(Color.black.opacity(0.30))
-                    }
-                )
-                .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+                .lnGlassCapsule()
+                // Plozz: 控件在本行 `layoutPriority(1)` —— 长标题截断自己，
+                // 不会把胶囊挤出右边界。
+                .layoutPriority(1)
             }
 
-            HStack(spacing: 10) {
-                Text(timeText(current))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 56, alignment: .leading)
-
+            VStack(spacing: Metrics.scrubRowSpacing) {
                 LNScrubBar(duration: duration, current: $current) { target in
                     engine.seek(to: target, precise: true)
                     scheduleAutoHide()
                 } onScrubStart: {
                     hideTask?.cancel()
                 }
+                .frame(height: Metrics.scrubBarHeight)
 
-                Text("-" + timeText(max(duration - current, 0)))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 66, alignment: .trailing)
+                HStack(spacing: 8) {
+                    Text(timeText(current))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.9))
+                    Spacer(minLength: 8)
+                    Text("-" + timeText(max(duration - current, 0)))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                .frame(height: Metrics.timelineHeight)
             }
 
             HStack(spacing: 10) {
@@ -337,20 +368,14 @@ struct LNVideoView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(
-                            ZStack {
-                                Capsule().fill(.ultraThinMaterial)
-                                Capsule().fill(Color.black.opacity(0.30))
-                            }
-                        )
-                        .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+                        .lnGlassCapsule()
                 }
                 .accessibilityLabel("播放信息")
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, fullscreen ? 24 : 12)
+        .padding(.horizontal, fullscreen ? Metrics.horizontalFullscreen : Metrics.horizontalInline)
+        .padding(.bottom, fullscreen ? Metrics.bottomFullscreen : Metrics.bottomInline)
         .padding(.top, 28)
         .background(
             LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.78)],
@@ -417,15 +442,29 @@ struct LNVideoView: View {
         }
     }
 
-    /// 播放中 4 秒后自动隐藏；暂停时不隐藏（Plozz 同款行为）
+    /// 播放中静置 `Metrics.inactivityGrace` 秒后自动隐藏；暂停时不隐藏。
+    ///
+    /// Plozz: `ControlsAutoHidePolicy.swift` —— 交互后不得早于 4 秒隐藏
+    /// （`PlaybackControlsInactivity.defaultGrace`），拖动中与面板打开时一律常显。
+    /// 显隐曲线取 `PlayerControls.swift:355` 的 `.easeInOut(0.25)`。
     private func scheduleAutoHide() {
         hideTask?.cancel()
-        guard isPlaying else { return }
+        guard isPlaying, !showInfo else { return }
         hideTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(Metrics.inactivityGrace * 1_000_000_000))
             guard !Task.isCancelled, isPlaying, !showInfo else { return }
-            withAnimation(.easeIn(duration: 0.25)) { controlsVisible = false }
+            withAnimation(.easeInOut(duration: 0.25)) { controlsVisible = false }
+            hideTask = nil
         }
+    }
+
+    /// 引擎状态回调专用：已有倒计时就不重启。
+    ///
+    /// 这是上一版"控制层永远不隐藏"的根因 —— 引擎会反复上报 `.playing`，
+    /// 每次回调都重建计时器，倒计时永远走不到头。
+    private func ensureAutoHide() {
+        guard hideTask == nil else { return }
+        scheduleAutoHide()
     }
 
     // MARK: - 加载
@@ -464,7 +503,7 @@ struct LNVideoView: View {
                 switch state {
                 case .playing:
                     isPlaying = true
-                    scheduleAutoHide()
+                    ensureAutoHide()
                 case .paused:
                     isPlaying = false
                     hideTask?.cancel()
@@ -599,7 +638,11 @@ struct LNVideoView: View {
     }
 }
 
-/// 圆形玻璃按钮：深色半透明 + 毛玻璃（Plozz 的按钮形态）
+/// 圆形玻璃按钮。
+///
+/// Plozz: `PlayerControlsSupport.swift:434 PlayerGlassCircleSurface` —— iOS 分支最终落到
+/// `PlayerNativeGlassSurface(shape, glass:)`，那只是系统 `glassEffect` 的薄包装。
+/// 这里直接调系统 API，不搬它的文件。
 struct LNGlassButton: View {
     let symbol: String
     var diameter: CGFloat = 44
@@ -612,20 +655,57 @@ struct LNGlassButton: View {
                 .font(.system(size: glyph, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: diameter, height: diameter)
-                .background(
-                    ZStack {
-                        Circle().fill(.ultraThinMaterial)
-                        Circle().fill(Color.black.opacity(0.42))
-                    }
-                )
-                .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+                .lnGlassCircle()
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
     }
 }
 
-/// 细进度条：3pt 轨道 + 拖动时才出现的圆点（避免默认 Slider 的大白 thumb）
+/// iOS 26 Liquid Glass 圆形底。
+/// `.ultraThinMaterial` 仿不出真正的折射与边缘高光，这是上一版"看着不像"的主因。
+struct LNGlassCircle: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: Circle())
+        } else {
+            content
+                .background(Circle().fill(.ultraThinMaterial))
+                .background(Circle().fill(Color.black.opacity(0.32)))
+                .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+        }
+    }
+}
+
+/// iOS 26 Liquid Glass 胶囊底。
+/// Plozz: `PlayerControlsSupport.swift:639 PanelGlassBackground` 的 iOS 分支。
+struct LNGlassCapsule: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: Capsule())
+        } else {
+            content
+                .background(Capsule().fill(.ultraThinMaterial))
+                .background(Capsule().fill(Color.black.opacity(0.30)))
+                .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+        }
+    }
+}
+
+extension View {
+    func lnGlassCircle() -> some View { modifier(LNGlassCircle()) }
+    func lnGlassCapsule() -> some View { modifier(LNGlassCapsule()) }
+}
+
+/// 进度条。
+///
+/// 绘制照 Plozz 的 `ScrubBar`（`PlayerControlsSupport.swift:46`），去掉它 tvOS 专有的
+/// 焦点态与 trickplay 缩略图（我们没有逐帧预览源）：
+///   * 轨道 12pt（拖动中 20pt），玻璃底
+///   * 已播段用 `UnevenRoundedRectangle` —— 起播端圆角 10、游标端平直
+///   * 游标 8×32（拖动中 8×40）圆角 4
 struct LNScrubBar: View {
     let duration: Double
     @Binding var current: Double
@@ -634,25 +714,41 @@ struct LNScrubBar: View {
 
     @State private var dragging = false
 
+    private static let restingTrack: CGFloat = 12
+    private static let activeTrack: CGFloat = 20
+    private static let knobWidth: CGFloat = 8
+    private static let knobResting: CGFloat = 32
+    private static let knobDragging: CGFloat = 40
+
     var body: some View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
             let progress = duration > 0 ? min(max(current / duration, 0), 1) : 0
+            let trackHeight = dragging ? Self.activeTrack : Self.restingTrack
+            let knobHeight = dragging ? Self.knobDragging : Self.knobResting
+            let playedX = width * CGFloat(progress)
+
             ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(0.28))
-                    .frame(height: 3)
-                Capsule()
+                LNScrubTrack(height: trackHeight)
+
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 10,
+                    bottomLeadingRadius: 10,
+                    bottomTrailingRadius: 0,
+                    topTrailingRadius: 0,
+                    style: .continuous
+                )
+                .fill(Color.white.opacity(dragging ? 0.62 : 0.32))
+                .frame(width: playedX, height: trackHeight)
+
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(Color.white)
-                    .frame(width: width * progress, height: 3)
-                if dragging {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 12, height: 12)
-                        .offset(x: max(0, min(width * progress - 6, width - 12)))
-                }
+                    .frame(width: Self.knobWidth, height: knobHeight)
+                    .offset(x: playedX - Self.knobWidth / 2)
+                    .shadow(radius: 4)
             }
-            .frame(height: 22, alignment: .center)
+            .frame(height: 44, alignment: .center)
+            .animation(.easeOut(duration: 0.12), value: dragging)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -670,9 +766,31 @@ struct LNScrubBar: View {
                     }
             )
         }
-        .frame(height: 22)
+        .frame(height: 44)
         .accessibilityLabel("播放进度")
         .accessibilityValue("\(Int(current)) 秒，共 \(Int(duration)) 秒")
+    }
+}
+
+/// 进度条底色轨道。
+/// Plozz: `PlayerControlsSupport.swift:393 PlayerScrubTrackSurface` —— iOS 26 走
+/// `glassEffect(.clear)`，它 tvOS 分支额外压一层 `white.opacity(0.10)` 保证深色画面上可见；
+/// 这里沿用那层，否则纯 clear 玻璃在暗画面上几乎看不见。
+struct LNScrubTrack: View {
+    let height: CGFloat
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            // 玻璃必须挂在有尺寸的占位上；`.fill(.clear)` 的形状是零尺寸，渲染不出来。
+            Color.clear
+                .frame(height: height)
+                .glassEffect(.clear, in: Capsule())
+                .background(Capsule().fill(.white.opacity(0.10)))
+        } else {
+            Capsule()
+                .fill(.white.opacity(0.22))
+                .frame(height: height)
+        }
     }
 }
 
