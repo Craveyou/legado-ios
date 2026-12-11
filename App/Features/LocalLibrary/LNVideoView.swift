@@ -17,8 +17,12 @@
 //
 
 import AVFoundation
+import Darwin
+import MediaPlayer
 import SwiftUI
+import UIKit
 
+@MainActor
 struct LNVideoView: View {
     let item: LNMediaItem
     let source: any LNLibrarySource
@@ -31,7 +35,6 @@ struct LNVideoView: View {
 
     @State private var engine: LNAetherEngine?
     @State private var url: URL?
-    @State private var headers: [String: String] = [:]
 
     @State private var failed = false
     @State private var streamError: String?
@@ -60,6 +63,46 @@ struct LNVideoView: View {
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var showInfo = false
+    /// 倍速面板（右侧滑出的毛玻璃列表）
+    @State private var showRatePanel = false
+
+    // MARK: 时钟协调（拖动 / seek）
+
+    /// 拖动中：引擎每 0.25 秒上报的时间不能覆盖手指位置
+    @State private var isScrubbing = false
+    /// 已提交但引擎还没到的 seek 目标：期间保持显示目标值，避免进度条弹回
+    @State private var pendingSeek: Double?
+    @State private var pendingSeekTask: Task<Void, Never>?
+
+    // MARK: 前后台
+
+    @Environment(\.scenePhase) private var scenePhase
+    /// 进后台那一刻是否在播放。引擎拆管线后 state 会变 `.paused`，只能提前记。
+    @State private var wasPlayingBeforeBackground = false
+
+    // MARK: 长按 2 倍速
+
+    @State private var isBoosting = false
+    @State private var rateBeforeBoost: Float = 1
+    /// 长按抬手的时间：用来吞掉紧接着那次 tap（否则会顺手把控制层呼出来）
+    @State private var boostEndedAt: Date?
+
+    // MARK: 亮度 / 音量手势
+
+    @State private var hudKind: HUDKind?
+    @State private var hudValue: Float = 0
+    @State private var hudTask: Task<Void, Never>?
+    @State private var dragAnchor: DragAnchor?
+
+    private enum HUDKind: Equatable {
+        case brightness, volume
+    }
+
+    private struct DragAnchor {
+        let y: CGFloat
+        let value: Float
+        let kind: HUDKind
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -117,7 +160,26 @@ struct LNVideoView: View {
             }
         }
         .task(id: item.path) { await load() }
-        .onDisappear { hideTask?.cancel() }
+        .onDisappear {
+            hideTask?.cancel()
+            hudTask?.cancel()
+            pendingSeekTask?.cancel()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .inactive:
+                // 必须赶在引擎拆管线之前记：Aether 收到 didEnterBackground 就把 state
+                // 改成 .paused，等 scenePhase 走到 .background 时 isPlaying 已经是 false 了。
+                // .inactive 在 active→background 的路径上一定先到。
+                wasPlayingBeforeBackground = isPlaying
+            case .background:
+                break
+            case .active:
+                Task { await restoreAfterForeground() }
+            default:
+                break
+            }
+        }
         .fullScreenCover(isPresented: $showFullscreen, onDismiss: {
             surfaceEpoch += 1
             controlsVisible = true
@@ -136,9 +198,11 @@ struct LNVideoView: View {
 
     // MARK: - 画面与浮层
 
-    @ViewBuilder
     private func playerArea(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
-        ZStack {
+        // 全屏是「画面铺满整屏、控件躲开安全区」，所以把窗口安全区传下去，
+        // 由控制层各自加进 padding：横屏躲刘海，竖屏躲灵动岛与 home indicator。
+        let safe = fullscreen ? windowSafeInsets : EdgeInsets()
+        return ZStack {
             Color.black
             LNPlayerSurface(view: engine.surface)
                 .id(surfaceEpoch)
@@ -150,14 +214,28 @@ struct LNVideoView: View {
                     .allowsHitTesting(false)
             }
 
-            // 点画面：切换控制层（Plozz 同款）
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { toggleControls() }
+            // 手势层：单击唤回控制层 / 左半屏上下滑亮度 / 右半屏上下滑音量 / 长按 2 倍速
+            GeometryReader { geo in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { handleSurfaceTap() }
+                    .gesture(levelDrag(width: geo.size.width))
+                    .onLongPressGesture(minimumDuration: 0.4) {
+                        beginBoost()
+                    } onPressingChanged: { pressing in
+                        if !pressing { endBoost() }
+                    }
+            }
+
+            // 长按 2 倍速的提示：截图里是顶部居中的胶囊「▶ 2× 快进中」
+            boostBadge(safe: safe)
+
+            // 亮度 / 音量手势的实时读数
+            levelHUD
 
             // 常驻不重建：Plozz 用 `.opacity` + `allowsHitTesting` 而不是从层级里移除，
             // 这样淡出期间拖动状态不会丢，也不会因为重建产生一次闪烁。
-            controls(engine, fullscreen: fullscreen)
+            controls(engine, fullscreen: fullscreen, safe: safe)
                 .opacity(controlsVisible || showInfo ? 1 : 0)
                 .allowsHitTesting(controlsVisible || showInfo)
                 .animation(.easeInOut(duration: 0.25), value: controlsVisible)
@@ -173,42 +251,251 @@ struct LNVideoView: View {
             .preferredColorScheme(.dark)
     }
 
+    /// 当前窗口的安全区插入值。
+    ///
+    /// 画面 `.ignoresSafeArea()` 铺满整屏后，SwiftUI 里拿不到"被忽略掉的"那部分安全区，
+    /// 只能回窗口读。旋转后布局变化会触发 body 重算，这里自然拿到新值。
+    private var windowSafeInsets: EdgeInsets {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = scenes.first(where: { $0.activationState == .foregroundActive })?.windows.first
+                ?? scenes.first?.windows.first else { return EdgeInsets() }
+        let insets = window.safeAreaInsets
+        return EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+    }
+
+    /// 全屏左右留白：常规边距与「安全区 + 12」取大者（刘海在左右两侧）。
+    private func leadingInset(_ fullscreen: Bool, _ safe: EdgeInsets) -> CGFloat {
+        fullscreen ? max(Metrics.horizontalFullscreen, safe.leading + 12) : Metrics.horizontalInline
+    }
+
+    private func trailingInset(_ fullscreen: Bool, _ safe: EdgeInsets) -> CGFloat {
+        fullscreen ? max(Metrics.horizontalFullscreen, safe.trailing + 12) : Metrics.horizontalInline
+    }
+
+    // MARK: - 手势：点击 / 亮度音量 / 长按倍速
+
+    /// 点画面切换控制层。
+    ///
+    /// 长按抬手后系统仍可能补一次 tap，会把刚加速完的界面又呼出控制层，
+    /// 所以 0.35 秒内忽略一次。
+    private func handleSurfaceTap() {
+        if let ended = boostEndedAt, Date().timeIntervalSince(ended) < 0.35 {
+            boostEndedAt = nil
+            return
+        }
+        toggleControls()
+    }
+
+    /// 上下滑调亮度（左半屏）/ 音量（右半屏）。
+    ///
+    /// 用起始点决定调哪一项，整段拖动都锁定这个选择；300pt 走完 0→1。
+    private func levelDrag(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                if dragAnchor == nil {
+                    let kind: HUDKind = value.startLocation.x < width / 2 ? .brightness : .volume
+                    let start: Float = kind == .brightness
+                        ? Float(UIScreen.main.brightness)
+                        : LNSystemVolume.current
+                    dragAnchor = DragAnchor(y: value.startLocation.y, value: start, kind: kind)
+                    hudTask?.cancel()
+                    hideTask?.cancel()
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        hudKind = kind
+                        hudValue = start
+                    }
+                }
+                guard let anchor = dragAnchor else { return }
+                let delta = Float((anchor.y - value.location.y) / 300)
+                let next = min(max(anchor.value + delta, 0), 1)
+                hudValue = next
+                switch anchor.kind {
+                case .brightness: UIScreen.main.brightness = CGFloat(next)
+                case .volume: LNSystemVolume.set(next)
+                }
+            }
+            .onEnded { _ in
+                dragAnchor = nil
+                scheduleHUDHide()
+                scheduleAutoHide()
+            }
+    }
+
+    private func scheduleHUDHide() {
+        hudTask?.cancel()
+        hudTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.18)) { hudKind = nil }
+        }
+    }
+
+    private func hudSymbol(_ kind: HUDKind) -> String {
+        switch kind {
+        case .brightness:
+            return hudValue < 0.05 ? "sun.min.fill" : "sun.max.fill"
+        case .volume:
+            if hudValue <= 0.001 { return "speaker.slash.fill" }
+            return hudValue < 0.4 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"
+        }
+    }
+
+    @ViewBuilder
+    private var levelHUD: some View {
+        if let hudKind {
+            VStack(spacing: 10) {
+                Image(systemName: hudSymbol(hudKind))
+                    .font(.system(size: 24, weight: .medium))
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.25))
+                        .frame(width: 120, height: 4)
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: max(2, 120 * CGFloat(hudValue)), height: 4)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.black.opacity(0.55))
+            )
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    /// 长按提示胶囊（照截图）：`▶ 2× 快进中`，顶部居中。
+    @ViewBuilder
+    private func boostBadge(safe: EdgeInsets) -> some View {
+        if isBoosting {
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("2×")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("快进中")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.72))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(Color.black.opacity(0.55)))
+                .padding(.top, max(14, safe.top + 8))
+                Spacer(minLength: 0)
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    /// 长按开始：临时把倍速顶到 2x（暂停时长按不生效，跟主流播放器一致）。
+    private func beginBoost() {
+        guard !isBoosting, isPlaying, let engine else { return }
+        rateBeforeBoost = rate
+        engine.setRate(2.0)
+        withAnimation(.easeOut(duration: 0.12)) { isBoosting = true }
+        hideTask?.cancel()
+    }
+
+    /// 抬手（或手势被打断）：恢复原倍速。幂等 —— 普通短按也会走到这里。
+    private func endBoost() {
+        guard isBoosting else { return }
+        engine?.setRate(rateBeforeBoost)
+        withAnimation(.easeOut(duration: 0.15)) { isBoosting = false }
+        boostEndedAt = Date()
+        scheduleAutoHide()
+    }
+
+    // MARK: - 前后台恢复
+
+    /// 后台超过引擎的 grace 窗口（默认 15 秒）后，Aether 会拆掉视频管线；
+    /// 回前台必须由宿主 `reloadAtCurrentPosition()` 重建，再按进后台前的意图续播。
+    private func restoreAfterForeground() async {
+        guard let engine, engine.needsForegroundRestore else { return }
+        await engine.reloadAfterForeground()
+        if wasPlayingBeforeBackground {
+            engine.play()
+        }
+    }
+
     // MARK: - 控制层
 
-    /// 控制层尺寸与曲线常量。
+    /// 控制层尺寸常量。
     ///
-    /// **全部照搬 Plozz 的实测值**（`brandomoore/Plozz`，GPL-3.0，与本项目同许可），
-    /// 每条的出处写在注释里。以后要调手感只改这里，不要在各处散着改。
+    /// 按目标截图量取（截图 2219×1024，对应横屏 852×393pt，比例 ≈ 2.6x）。
+    /// 与上一版（照 Plozz 的 60/48 边距 + 玻璃胶囊）是两套完全不同的设计，
+    /// 这一版是极简线框风：无底色块、无胶囊，只有图标与文字。
     private enum Metrics {
-        /// Plozz: PlayerControls.swift:247 `horizontalMargin = 60`
-        /// 全屏（横屏 / iPad）时用原值；内嵌是 240pt 高的小卡片，用 60 会把内容宽度
-        /// 挤到不足一半，因此内嵌保留窄边距。
-        static let horizontalFullscreen: CGFloat = 60
-        static let horizontalInline: CGFloat = 16
-        /// Plozz: PlayerControls.swift:1027 `bottomMargin = 48`
-        static let bottomFullscreen: CGFloat = 48
-        static let bottomInline: CGFloat = 12
-        /// Plozz: `bottomCluster` 的 `VStack(spacing: 18)`
-        static let stackSpacing: CGFloat = 18
-        /// Plozz: `scrubberRow` 的 `VStack(spacing: 8)` / ScrubBar 高 44 / 时间行高 30
-        static let scrubRowSpacing: CGFloat = 8
-        static let scrubBarHeight: CGFloat = 44
-        static let timelineHeight: CGFloat = 30
-        /// 标题与右侧控件同一行，Plozz 用 `HStack(alignment: .bottom, spacing: 32)`
-        static let titleRowSpacing: CGFloat = 32
+        /// 左右边距：截图里 ✕ 中心距左边缘约 3.6% 宽
+        static let horizontalFullscreen: CGFloat = 28
+        static let horizontalInline: CGFloat = 12
+        static let bottomFullscreen: CGFloat = 16
+        static let bottomInline: CGFloat = 8
+        static let topFullscreen: CGFloat = 12
+        static let topInline: CGFloat = 6
+
+        /// 进度条行与按钮行之间
+        static let rowSpacing: CGFloat = 16
+        /// 轨道 3.5pt，但触摸区要够高
+        static let scrubHitHeight: CGFloat = 30
+        static let trackHeight: CGFloat = 3.5
+        /// 游标是竖条（4×16），不是圆点 —— 照截图
+        static let knobWidth: CGFloat = 4
+        static let knobHeight: CGFloat = 16
+        static let timeFontSize: CGFloat = 13
+
+        /// 画面浮层圆按钮（旋转）
+        static let overlayCircle: CGFloat = 44
+        static let overlayGlyph: CGFloat = 19
+
+        static let closeGlyph: CGFloat = 18
+        static let titleFontSize: CGFloat = 15
+        static let playGlyph: CGFloat = 25
+        static let sideGlyph: CGFloat = 20
+        static let labelFontSize: CGFloat = 14
+
+        /// 倍速面板
+        static let ratePanelWidth: CGFloat = 220
+        static let ratePanelCorner: CGFloat = 18
+        static let rateRowHeight: CGFloat = 40
+        static let rateFontSize: CGFloat = 16
 
         /// Plozz: `PlaybackControlsInactivity.defaultGrace`（策略注释写作 "the 4s"）
         static let inactivityGrace: Double = 4.0
     }
 
-    private func controls(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
+    private func controls(_ engine: LNAetherEngine, fullscreen: Bool, safe: EdgeInsets) -> some View {
         ZStack {
             VStack(spacing: 0) {
-                topBar(fullscreen: fullscreen)
+                topBar(engine, fullscreen: fullscreen, safe: safe)
                 Spacer(minLength: 0)
-                centerTransport(engine, fullscreen: fullscreen)
+                bottomBar(engine, fullscreen: fullscreen, safe: safe)
+            }
+
+            // 画面浮层按钮：只留右侧「旋转画面」
+            HStack {
                 Spacer(minLength: 0)
-                bottomBar(engine, fullscreen: fullscreen)
+                overlayCircle("rectangle.portrait.rotate", label: "旋转画面") {
+                    rotateDisplay()
+                    scheduleAutoHide()
+                }
+            }
+            .padding(.leading, leadingInset(fullscreen, safe))
+            .padding(.trailing, trailingInset(fullscreen, safe))
+
+            // 倍速面板：从右侧滑出（第二张截图）
+            if showRatePanel {
+                HStack {
+                    Spacer(minLength: 0)
+                    ratePanel(engine)
+                }
+                .padding(.trailing, trailingInset(fullscreen, safe))
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
             if showInfo {
@@ -218,182 +505,292 @@ struct LNVideoView: View {
         }
     }
 
-    private func topBar(fullscreen: Bool) -> some View {
-        HStack(spacing: 10) {
+    private func topBar(_ engine: LNAetherEngine, fullscreen: Bool, safe: EdgeInsets) -> some View {
+        VStack(spacing: 8) {
+            // 全屏时系统状态栏被隐藏（`.statusBar(hidden: true)`），这里自绘一条：
+            // 左上时间、右上实时网速 + 电量。内嵌小卡片不显示（系统状态栏还在，加进去太挤）。
             if fullscreen {
-                LNGlassButton(symbol: "xmark", diameter: 46, glyph: 16) {
-                    hideTask?.cancel()
-                    showFullscreen = false
-                }
-                .accessibilityLabel("退出全屏")
-            } else {
-                LNGlassButton(symbol: "arrow.up.left.and.arrow.down.right", diameter: 40, glyph: 14) {
-                    showFullscreen = true
-                    hideTask?.cancel()
-                }
-                .accessibilityLabel("全屏")
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, fullscreen ? Metrics.horizontalFullscreen : Metrics.horizontalInline)
-        .padding(.top, fullscreen ? 16 : 8)
-    }
-
-    private func centerTransport(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
-        HStack(spacing: 28) {
-            LNGlassButton(symbol: "gobackward.10", diameter: 56, glyph: 22) {
-                engine.seek(to: max(0, current - 10), precise: false)
-                scheduleAutoHide()
-            }
-            .accessibilityLabel("后退 10 秒")
-
-            LNGlassButton(symbol: isPlaying ? "pause.fill" : "play.fill",
-                          diameter: 74, glyph: 30) {
-                if isPlaying {
-                    engine.pause()
-                    hideTask?.cancel()
-                    withAnimation(.easeOut(duration: 0.15)) { controlsVisible = true }
-                } else {
-                    engine.play()
-                    if autoPresentFullscreen, !fullscreen { showFullscreen = true }
-                    scheduleAutoHide()
-                }
-            }
-            .accessibilityLabel(isPlaying ? "暂停" : "播放")
-
-            LNGlassButton(symbol: "goforward.10", diameter: 56, glyph: 22) {
-                let target = min(max(duration - 0.5, 0), current + 10)
-                engine.seek(to: target, precise: false)
-                scheduleAutoHide()
-            }
-            .accessibilityLabel("前进 10 秒")
-        }
-    }
-
-    private func bottomBar(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
-        // 结构照 Plozz 的 `bottomCluster`：
-        //   标题行（标题在左、控件在右，底对齐）→ 进度条 → 时间行
-        // 时间标签在进度条**下方**，不是两侧 —— 这是上一版跟它对不上的原因之一。
-        VStack(alignment: .leading, spacing: Metrics.stackSpacing) {
-            HStack(alignment: .bottom, spacing: Metrics.titleRowSpacing) {
-                Text(item.fileName)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                Spacer(minLength: 8)
-
-                HStack(spacing: 0) {
-                    Menu {
-                        rateButton("0.5x", 0.5, engine)
-                        rateButton("0.75x", 0.75, engine)
-                        rateButton("1.0x", 1.0, engine)
-                        rateButton("1.25x", 1.25, engine)
-                        rateButton("1.5x", 1.5, engine)
-                        rateButton("2.0x", 2.0, engine)
-                    } label: {
-                        Text(rateLabel)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(minWidth: 34)
-                    }
-
-                    Divider()
-                        .frame(height: 18)
-                        .overlay(Color.white.opacity(0.25))
-                        .padding(.horizontal, 8)
-
-                    Menu {
-                        if subtitleFiles.isEmpty {
-                            Text("同目录没有找到字幕文件")
-                        } else {
-                            ForEach(subtitleFiles, id: \.self) { file in
-                                Button {
-                                    selectedSubtitle = file
-                                    engine.attachExternalSubtitle(url: file)
-                                } label: {
-                                    if selectedSubtitle == file {
-                                        Label(file.lastPathComponent, systemImage: "checkmark")
-                                    } else {
-                                        Text(file.lastPathComponent)
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 22)
-                    }
-                    .accessibilityLabel("更多")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .lnGlassCapsule()
-                // Plozz: 控件在本行 `layoutPriority(1)` —— 长标题截断自己，
-                // 不会把胶囊挤出右边界。
-                .layoutPriority(1)
-            }
-
-            VStack(spacing: Metrics.scrubRowSpacing) {
-                LNScrubBar(duration: duration, current: $current) { target in
-                    engine.seek(to: target, precise: true)
-                    scheduleAutoHide()
-                } onScrubStart: {
-                    hideTask?.cancel()
-                }
-                .frame(height: Metrics.scrubBarHeight)
-
-                HStack(spacing: 8) {
-                    Text(timeText(current))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.9))
-                    Spacer(minLength: 8)
-                    Text("-" + timeText(max(duration - current, 0)))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                .frame(height: Metrics.timelineHeight)
+                LNPlayerStatusRow()
             }
 
             HStack(spacing: 10) {
                 Button {
+                    hideTask?.cancel()
+                    if fullscreen {
+                        showFullscreen = false
+                    } else {
+                        showFullscreen = true
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: Metrics.closeGlyph, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(fullscreen ? "退出全屏" : "全屏")
+
+                Text(item.fileName)
+                    .font(.system(size: Metrics.titleFontSize, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 0)
+
+                // 截图顶部那排（投屏 / 弹幕 / 画中画 / 选集 / 评论）已按要求全部去掉，
+                // 只留一个设置入口，功能往后往这个菜单里加。
+                settingsMenu(engine)
+            }
+        }
+        .padding(.leading, leadingInset(fullscreen, safe))
+        .padding(.trailing, trailingInset(fullscreen, safe))
+        .padding(.top, fullscreen ? max(Metrics.topFullscreen, safe.top + 6) : Metrics.topInline)
+    }
+
+    /// 画面上的圆形浮层按钮（旋转）。截图里是半透明灰底 + 细亮边。
+    private func overlayCircle(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            scheduleAutoHide()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: Metrics.overlayGlyph, weight: .regular))
+                .foregroundStyle(.white)
+                .frame(width: Metrics.overlayCircle, height: Metrics.overlayCircle)
+                .background(Circle().fill(Color.white.opacity(0.18)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    /// 设置：音轨 / 字幕 / 播放信息。截图里被删掉的那些功能以后都往这里加。
+    private func settingsMenu(_ engine: LNAetherEngine) -> some View {
+        Menu {
+            let audio = engine.audioTracks
+            if audio.count > 1 {
+                Section("音轨") {
+                    ForEach(audio) { track in
+                        Button(track.displayName) {
+                            engine.selectAudioTrack(id: track.id)
+                        }
+                    }
+                }
+            }
+            Section("字幕") {
+                if subtitleFiles.isEmpty {
+                    Text("同目录没有找到字幕文件")
+                } else {
+                    ForEach(subtitleFiles, id: \.self) { file in
+                        Button {
+                            selectedSubtitle = file
+                            engine.attachExternalSubtitle(url: file)
+                        } label: {
+                            if selectedSubtitle == file {
+                                Label(file.lastPathComponent, systemImage: "checkmark")
+                            } else {
+                                Text(file.lastPathComponent)
+                            }
+                        }
+                    }
+                }
+            }
+            Section {
+                Button {
                     withAnimation(.easeOut(duration: 0.15)) { showInfo.toggle() }
                     hideTask?.cancel()
                 } label: {
-                    Text("信息")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .lnGlassCapsule()
+                    Label("播放信息", systemImage: "info.circle")
                 }
-                .accessibilityLabel("播放信息")
-                Spacer(minLength: 0)
+            }
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: Metrics.sideGlyph, weight: .regular))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("设置")
+    }
+
+    /// 倍速面板：照第二张截图 —— 右侧滑出的深色毛玻璃圆角面板，
+    /// 从 2.5x 到 0.5x 降序排列，当前档位左侧打勾。
+    private func ratePanel(_ engine: LNAetherEngine) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Self.rateOptions, id: \.self) { value in
+                Button {
+                    rate = value
+                    engine.setRate(value)
+                    withAnimation(.easeOut(duration: 0.18)) { showRatePanel = false }
+                    scheduleAutoHide()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .opacity(abs(rate - value) < 0.01 ? 1 : 0)
+                        Text(Self.rateLabel(value))
+                            .font(.system(size: Metrics.rateFontSize))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20)
+                    .frame(height: Metrics.rateRowHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, fullscreen ? Metrics.horizontalFullscreen : Metrics.horizontalInline)
-        .padding(.bottom, fullscreen ? Metrics.bottomFullscreen : Metrics.bottomInline)
-        .padding(.top, 28)
+        .frame(width: Metrics.ratePanelWidth)
         .background(
-            LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.78)],
+            ZStack {
+                RoundedRectangle(cornerRadius: Metrics.ratePanelCorner, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: Metrics.ratePanelCorner, style: .continuous)
+                    .fill(Color.black.opacity(0.35))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Metrics.ratePanelCorner, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 0.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.ratePanelCorner, style: .continuous))
+        .padding(.vertical, 24)
+    }
+
+    private static let rateOptions: [Float] = [2.5, 2.0, 1.75, 1.5, 1.25, 1.0, 0.75, 0.5]
+
+    private static func rateLabel(_ value: Float) -> String {
+        value == 1 ? "1x" : String(format: "%gx", value)
+    }
+
+    /// 在横屏与竖屏之间切换。
+    ///
+    /// 走 `requestGeometryUpdate`：App 的 `supportedInterfaceOrientationsFor` 返回
+    /// `ReaderScreenOrientation.supportedOrientations`（默认 `.allButUpsideDown`），
+    /// 两种方向都在允许范围内，所以这个请求能生效；若用户在阅读设置里锁了单方向，
+    /// 请求会被系统忽略，这是预期行为。
+    private func rotateDisplay() {
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }) else { return }
+        let isLandscape = scene.effectiveGeometry.interfaceOrientation.isLandscape
+        let target: UIInterfaceOrientationMask = isLandscape ? .portrait : .landscape
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { _ in }
+        scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+    }
+
+    private func bottomBar(_ engine: LNAetherEngine, fullscreen: Bool, safe: EdgeInsets) -> some View {
+        // 按截图：两行。
+        //   第一行 左「已播时间」+ 细轨道（竖条游标）+ 右「总时长」
+        //   第二行 左「播放/暂停」，右侧「画质」+「倍速」
+        // 截图里的下一集、选集已按要求去掉；设置入口在顶部右侧。
+        VStack(spacing: Metrics.rowSpacing) {
+            HStack(spacing: 10) {
+                Text(timeText(current))
+                    .font(.system(size: Metrics.timeFontSize).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 44, alignment: .leading)
+
+                LNScrubBar(duration: duration, current: $current) { target in
+                    commitSeek(engine, to: target)
+                } onScrubStart: {
+                    isScrubbing = true
+                    hideTask?.cancel()
+                }
+                .frame(height: Metrics.scrubHitHeight)
+
+                Text(timeText(duration))
+                    .font(.system(size: Metrics.timeFontSize).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 44, alignment: .trailing)
+            }
+
+            HStack(spacing: 26) {
+                Button {
+                    togglePlayback(engine, fullscreen: fullscreen)
+                } label: {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: Metrics.playGlyph))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPlaying ? "暂停" : "播放")
+
+                Spacer(minLength: 0)
+
+                // 画质标签：NAS 是单文件，始终原码流直出，没有多档可切
+                Text("原画")
+                    .font(.system(size: Metrics.labelFontSize, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { showRatePanel.toggle() }
+                    hideTask?.cancel()
+                } label: {
+                    Text(rateLabel)
+                        .font(.system(size: Metrics.labelFontSize, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(minWidth: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("播放速度")
+            }
+        }
+        .padding(.leading, leadingInset(fullscreen, safe))
+        .padding(.trailing, trailingInset(fullscreen, safe))
+        .padding(.bottom, fullscreen ? max(Metrics.bottomFullscreen, safe.bottom + 6) : Metrics.bottomInline)
+        .padding(.top, 24)
+        .background(
+            LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.72)],
                            startPoint: .top, endPoint: .bottom)
         )
     }
 
-    private func rateButton(_ title: String, _ value: Float, _ engine: LNAetherEngine) -> some View {
-        Button(title) {
-            rate = value
-            engine.setRate(value)
+    /// seek 落点容差（秒）。
+    ///
+    /// Aether 的 `exact` seek 也可能落在目标前后（关键帧对齐 / 时间戳量化），
+    /// 容差太小会让进度条永远钉在目标值上；真实跳转动辄几十秒，不会误判。
+    private static let pendingSeekTolerance: Double = 1.25
+
+    /// 提交 seek：先把游标钉在目标值，等引擎真的到了再交还控制权。
+    ///
+    /// 不这么做的话，`seek` 在 NAS 上要 0.5–2 秒，这期间 ticker 每 0.25 秒还在报旧位置，
+    /// 游标会先弹回原处再跳过去。
+    private func commitSeek(_ engine: LNAetherEngine, to target: Double) {
+        isScrubbing = false
+        pendingSeek = target
+        engine.seek(to: target, precise: true)
+        scheduleAutoHide()
+
+        // 兜底：seek 失败或被引擎吞掉时，别把进度条永远钉住
+        pendingSeekTask?.cancel()
+        pendingSeekTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
+            pendingSeek = nil
+        }
+    }
+
+    private func togglePlayback(_ engine: LNAetherEngine, fullscreen: Bool) {
+        if isPlaying {
+            engine.pause()
+            hideTask?.cancel()
+            withAnimation(.easeOut(duration: 0.15)) { controlsVisible = true }
+        } else {
+            engine.play()
+            if autoPresentFullscreen, !fullscreen { showFullscreen = true }
             scheduleAutoHide()
         }
     }
 
     private var rateLabel: String {
-        if rate == 1 { return "1x" }
-        return String(format: "%gx", rate)
+        Self.rateLabel(rate)
     }
 
     private var infoPanel: some View {
@@ -413,12 +810,10 @@ struct LNVideoView: View {
         .foregroundStyle(.white.opacity(0.92))
         .padding(16)
         .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.55))
-            }
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.72))
         )
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .stroke(Color.white.opacity(0.12), lineWidth: 0.5))
         .padding(.horizontal, 28)
         .onTapGesture {
@@ -429,6 +824,10 @@ struct LNVideoView: View {
     // MARK: - 控制层显隐
 
     private func toggleControls() {
+        if showRatePanel {
+            withAnimation(.easeOut(duration: 0.18)) { showRatePanel = false }
+            return
+        }
         if showInfo {
             withAnimation(.easeIn(duration: 0.15)) { showInfo = false }
             return
@@ -449,10 +848,10 @@ struct LNVideoView: View {
     /// 显隐曲线取 `PlayerControls.swift:355` 的 `.easeInOut(0.25)`。
     private func scheduleAutoHide() {
         hideTask?.cancel()
-        guard isPlaying, !showInfo else { return }
+        guard isPlaying, !showInfo, !showRatePanel else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(Metrics.inactivityGrace * 1_000_000_000))
-            guard !Task.isCancelled, isPlaying, !showInfo else { return }
+            guard !Task.isCancelled, isPlaying, !showInfo, !showRatePanel else { return }
             withAnimation(.easeInOut(duration: 0.25)) { controlsVisible = false }
             hideTask = nil
         }
@@ -487,10 +886,13 @@ struct LNVideoView: View {
 
     private func apply(url newURL: URL, headers newHeaders: [String: String]) {
         url = newURL
-        headers = newHeaders
         resumeSeconds = LNReadingTracker.playbackSeconds(source: source, path: item.path) ?? 0
         lastPersistedBucket = (resumeSeconds / 5).rounded(.down) * 5
         current = resumeSeconds
+        // 换源/重载时把拖动与 seek 状态清干净，否则新引擎的位置会被旧的待定目标挡住
+        isScrubbing = false
+        pendingSeek = nil
+        pendingSeekTask?.cancel()
         makeEngine(url: newURL, headers: newHeaders)
         Task { await loadSiblingSubtitles() }
         Task { await loadCoverImage(url: newURL, headers: newHeaders) }
@@ -527,6 +929,20 @@ struct LNVideoView: View {
             created.onTimeChange = { time, total in
                 guard total > 0, total.isFinite else { return }
                 duration = total
+
+                // 拖动中：手指说了算，引擎的推进不能覆盖游标位置
+                if isScrubbing { return }
+
+                // 已提交但引擎还没到：保持目标值，否则进度条会先弹回旧位置再跳过去
+                if let target = pendingSeek {
+                    if abs(time - target) < Self.pendingSeekTolerance {
+                        pendingSeek = nil
+                        pendingSeekTask?.cancel()
+                        current = time
+                    }
+                    return
+                }
+
                 current = time
                 let bucket = (time / 5).rounded(.down) * 5
                 if time > 0, bucket > lastPersistedBucket + 4.9 {
@@ -615,14 +1031,22 @@ struct LNVideoView: View {
 
     /// 取 0.1 秒那一帧（有些视频第 0 帧全黑）。失败就保留渐变占位，不打扰用户。
     private static func generateCover(url: URL, headers: [String: String]?) async -> UIImage? {
+        await generateFrame(url: url, headers: headers, at: 0.1,
+                            maxSize: CGSize(width: 640, height: 360))
+    }
+
+    /// 在指定秒数抓一帧（仅封面用）。
+    private static func generateFrame(
+        url: URL, headers: [String: String]?, at seconds: Double, maxSize: CGSize
+    ) async -> UIImage? {
         let assetOptions: [String: Any]? = headers.map { ["AVURLAssetHTTPHeaderFieldsKey": $0] }
         let asset = AVURLAsset(url: url, options: assetOptions)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 640, height: 360)
+        generator.maximumSize = maxSize
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        let time = CMTime(value: 1, timescale: 10)
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         return await withCheckedContinuation { continuation in
             generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, cgImage, _, _, _ in
                 continuation.resume(returning: cgImage.map { UIImage(cgImage: $0) })
@@ -638,74 +1062,135 @@ struct LNVideoView: View {
     }
 }
 
-/// 圆形玻璃按钮。
+/// 全屏顶部状态行：左「HH:mm」，右「网速 + 电池图标与百分比」。
 ///
-/// Plozz: `PlayerControlsSupport.swift:434 PlayerGlassCircleSurface` —— iOS 分支最终落到
-/// `PlayerNativeGlassSurface(shape, glass:)`，那只是系统 `glassEffect` 的薄包装。
-/// 这里直接调系统 API，不搬它的文件。
-struct LNGlassButton: View {
-    let symbol: String
-    var diameter: CGFloat = 44
-    var glyph: CGFloat = 17
-    let action: () -> Void
+/// 单独成一个 View 而不是写在 `LNVideoView` 里：它每秒刷新一次，
+/// 状态若挂在 `LNVideoView` 上，整个播放器视图树（含画面那个 UIViewRepresentable）
+/// 会跟着每秒重算一遍。
+///
+/// 网速取的是设备网络接口累计接收字节的差值（`getifaddrs` 的 `ifi_ibytes`）——
+/// AetherEngine 没有暴露吞吐量，这是零侵入的做法；代价是会把同时段其它 App 的
+/// 流量一起算进来，NAS 播放场景下基本只有播放器在跑，够用。
+@MainActor
+struct LNPlayerStatusRow: View {
+    @State private var clock = Date()
+    @State private var netSpeed: Double = 0
+    @State private var batteryLevel: Float = -1
+    @State private var batteryCharging = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: glyph, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: diameter, height: diameter)
-                .lnGlassCircle()
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-    }
-}
+        HStack(spacing: 12) {
+            Text(clockText)
+                .monospacedDigit()
 
-/// iOS 26 Liquid Glass 圆形底。
-/// `.ultraThinMaterial` 仿不出真正的折射与边缘高光，这是上一版"看着不像"的主因。
-struct LNGlassCircle: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: Circle())
-        } else {
-            content
-                .background(Circle().fill(.ultraThinMaterial))
-                .background(Circle().fill(Color.black.opacity(0.32)))
-                .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+            Spacer(minLength: 0)
+
+            Text(speedText)
+                .monospacedDigit()
+
+            HStack(spacing: 4) {
+                Image(systemName: batterySymbol)
+                    .font(.system(size: 15))
+                if batteryLevel >= 0 {
+                    Text("\(Int((batteryLevel * 100).rounded()))%")
+                        .monospacedDigit()
+                }
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(.white.opacity(0.92))
+        .accessibilityElement(children: .combine)
+        .task { await tick() }
+    }
+
+    private var clockText: String {
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: clock)
+        return String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+    }
+
+    /// 还没采到就显示占位，避免开局闪一下 "0 KB/s"。
+    private var speedText: String {
+        guard netSpeed > 0 else { return "-- KB/s" }
+        if netSpeed >= 1024 * 1024 {
+            return String(format: "%.1f MB/s", netSpeed / 1024 / 1024)
+        }
+        return String(format: "%.0f KB/s", netSpeed / 1024)
+    }
+
+    private var batterySymbol: String {
+        if batteryCharging { return "battery.100.bolt" }
+        guard batteryLevel >= 0 else { return "battery.0" }
+        switch batteryLevel {
+        case ..<0.15: return "battery.0"
+        case ..<0.4: return "battery.25"
+        case ..<0.65: return "battery.50"
+        case ..<0.9: return "battery.75"
+        default: return "battery.100"
         }
     }
-}
 
-/// iOS 26 Liquid Glass 胶囊底。
-/// Plozz: `PlayerControlsSupport.swift:639 PanelGlassBackground` 的 iOS 分支。
-struct LNGlassCapsule: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: Capsule())
-        } else {
-            content
-                .background(Capsule().fill(.ultraThinMaterial))
-                .background(Capsule().fill(Color.black.opacity(0.30)))
-                .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.5))
+    @MainActor
+    private func tick() async {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        var lastBytes = Self.receivedBytes()
+        var lastTick = Date()
+        clock = lastTick
+        readBattery()
+
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            let now = Date()
+            let bytes = Self.receivedBytes()
+            let elapsed = now.timeIntervalSince(lastTick)
+            if elapsed > 0, bytes >= lastBytes {
+                // 指数平滑，避免数字乱跳
+                let instant = Double(bytes - lastBytes) / elapsed
+                netSpeed = netSpeed == 0 ? instant : netSpeed * 0.6 + instant * 0.4
+            }
+            lastBytes = bytes
+            lastTick = now
+            clock = now
+            readBattery()
         }
     }
-}
 
-extension View {
-    func lnGlassCircle() -> some View { modifier(LNGlassCircle()) }
-    func lnGlassCapsule() -> some View { modifier(LNGlassCapsule()) }
+    private func readBattery() {
+        batteryLevel = UIDevice.current.batteryLevel
+        switch UIDevice.current.batteryState {
+        case .charging, .full: batteryCharging = true
+        default: batteryCharging = false
+        }
+    }
+
+    /// 所有非回环接口的累计接收字节（Wi-Fi + 蜂窝一起算）。
+    private static func receivedBytes() -> UInt64 {
+        var addrs: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&addrs) == 0, let first = addrs else { return 0 }
+        defer { freeifaddrs(addrs) }
+
+        var total: UInt64 = 0
+        var cursor = first
+        while true {
+            let entry = cursor.pointee
+            if let addr = entry.ifa_addr,
+               addr.pointee.sa_family == UInt8(AF_LINK),
+               let data = entry.ifa_data {
+                let name = String(cString: entry.ifa_name)
+                if !name.hasPrefix("lo") {
+                    total &+= UInt64(data.load(as: if_data.self).ifi_ibytes)
+                }
+            }
+            guard let next = entry.ifa_next else { break }
+            cursor = next
+        }
+        return total
+    }
 }
 
 /// 进度条。
 ///
-/// 绘制照 Plozz 的 `ScrubBar`（`PlayerControlsSupport.swift:46`），去掉它 tvOS 专有的
-/// 焦点态与 trickplay 缩略图（我们没有逐帧预览源）：
-///   * 轨道 12pt（拖动中 20pt），玻璃底
-///   * 已播段用 `UnevenRoundedRectangle` —— 起播端圆角 10、游标端平直
-///   * 游标 8×32（拖动中 8×40）圆角 4
+/// 按截图：一条细线，已播段白色、未播段半透明，游标是**竖条**（不是圆点）。
 struct LNScrubBar: View {
     let duration: Double
     @Binding var current: Double
@@ -714,41 +1199,33 @@ struct LNScrubBar: View {
 
     @State private var dragging = false
 
-    private static let restingTrack: CGFloat = 12
-    private static let activeTrack: CGFloat = 20
-    private static let knobWidth: CGFloat = 8
-    private static let knobResting: CGFloat = 32
-    private static let knobDragging: CGFloat = 40
+    private static let trackHeight: CGFloat = 3.5
+    private static let knobWidth: CGFloat = 4
+    private static let knobHeight: CGFloat = 16
 
     var body: some View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
             let progress = duration > 0 ? min(max(current / duration, 0), 1) : 0
-            let trackHeight = dragging ? Self.activeTrack : Self.restingTrack
-            let knobHeight = dragging ? Self.knobDragging : Self.knobResting
             let playedX = width * CGFloat(progress)
+            let knobX = min(max(playedX - Self.knobWidth / 2, 0), max(width - Self.knobWidth, 0))
 
             ZStack(alignment: .leading) {
-                LNScrubTrack(height: trackHeight)
+                Capsule()
+                    .fill(Color.white.opacity(0.22))
+                    .frame(height: Self.trackHeight)
 
-                UnevenRoundedRectangle(
-                    topLeadingRadius: 10,
-                    bottomLeadingRadius: 10,
-                    bottomTrailingRadius: 0,
-                    topTrailingRadius: 0,
-                    style: .continuous
-                )
-                .fill(Color.white.opacity(dragging ? 0.62 : 0.32))
-                .frame(width: playedX, height: trackHeight)
+                Capsule()
+                    .fill(Color.white.opacity(0.9))
+                    .frame(width: playedX, height: Self.trackHeight)
 
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                Capsule()
                     .fill(Color.white)
-                    .frame(width: Self.knobWidth, height: knobHeight)
-                    .offset(x: playedX - Self.knobWidth / 2)
-                    .shadow(radius: 4)
+                    .frame(width: Self.knobWidth, height: Self.knobHeight)
+                    .offset(x: knobX)
+                    .shadow(color: .black.opacity(0.35), radius: 2)
             }
-            .frame(height: 44, alignment: .center)
-            .animation(.easeOut(duration: 0.12), value: dragging)
+            .frame(maxHeight: .infinity, alignment: .center)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -766,31 +1243,36 @@ struct LNScrubBar: View {
                     }
             )
         }
-        .frame(height: 44)
         .accessibilityLabel("播放进度")
         .accessibilityValue("\(Int(current)) 秒，共 \(Int(duration)) 秒")
     }
 }
 
-/// 进度条底色轨道。
-/// Plozz: `PlayerControlsSupport.swift:393 PlayerScrubTrackSurface` —— iOS 26 走
-/// `glassEffect(.clear)`，它 tvOS 分支额外压一层 `white.opacity(0.10)` 保证深色画面上可见；
-/// 这里沿用那层，否则纯 clear 玻璃在暗画面上几乎看不见。
-struct LNScrubTrack: View {
-    let height: CGFloat
+/// 系统音量的读写。
+///
+/// iOS 没有公开的「设置音量」API（`AVAudioSession.outputVolume` 是只读的），
+/// 通用做法是往窗口里塞一个屏幕外的 `MPVolumeView`，取它内部的 `UISlider` 赋值。
+/// 第一次调用时建一次，之后复用。
+@MainActor
+private enum LNSystemVolume {
+    private static var slider: UISlider?
 
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            // 玻璃必须挂在有尺寸的占位上；`.fill(.clear)` 的形状是零尺寸，渲染不出来。
-            Color.clear
-                .frame(height: height)
-                .glassEffect(.clear, in: Capsule())
-                .background(Capsule().fill(.white.opacity(0.10)))
-        } else {
-            Capsule()
-                .fill(.white.opacity(0.22))
-                .frame(height: height)
+    static var current: Float {
+        AVAudioSession.sharedInstance().outputVolume
+    }
+
+    static func set(_ value: Float) {
+        if slider == nil {
+            let host = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 20, height: 20))
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            if let window = scenes.first(where: { $0.activationState == .foregroundActive })?.windows.first
+                ?? scenes.first?.windows.first {
+                window.addSubview(host)
+                host.layoutIfNeeded()
+            }
+            slider = host.subviews.compactMap { $0 as? UISlider }.first
         }
+        slider?.value = max(0, min(1, value))
     }
 }
 

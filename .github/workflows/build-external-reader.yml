@@ -51,7 +51,7 @@ on:
 jobs:
   test:
     runs-on: ${{ inputs.runner || 'xcode-27' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: 检出工程

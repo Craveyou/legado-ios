@@ -11,7 +11,7 @@
 ![iOS 26+](https://img.shields.io/badge/iOS-26%2B-315C50)
 ![Swift](https://img.shields.io/badge/Swift-F05138?logo=swift&logoColor=white)
 [![GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue)](LICENSE)
-[![GitHub Release](https://img.shields.io/badge/Release-b155-315C50?logo=github)](https://github.com/Craveyou/legado-ios/releases)
+[![GitHub Release](https://img.shields.io/badge/Release-b156-315C50?logo=github)](https://github.com/Craveyou/legado-ios/releases)
 
 [下载安装](#下载安装) · [主要功能](#主要功能) · [应用截图](#应用截图) · [开始使用](#开始使用) · [问题反馈](https://github.com/Craveyou/legado-ios/issues)
 
@@ -19,7 +19,7 @@
 
 熊猫阅读是一款 iOS 阅读器，围绕「自己的书自己看」来做：书架放本地 TXT / EPUB，合集放本地漫画 / 整理 / 短剧，NAS 直接连自己的飞牛存储看漫画、短剧和电影，浏览器用于网页阅读和油猴脚本增强。
 
-本项目是 [Aminark/legado-ios](https://github.com/Aminark/legado-ios) 的个人定制分支。相比上游，这一版移除了网络书源链路，专注本地与自有 NAS 内容，并补充了 KSPlayer 全格式视频播放、漫画 / 短剧书库、以及带油猴脚本的内嵌浏览器。
+本项目是 [Aminark/legado-ios](https://github.com/Aminark/legado-ios) 的个人定制分支。相比上游，这一版移除了网络书源链路，专注本地与自有 NAS 内容，并补充了 AetherEngine 全格式视频播放、漫画 / 短剧书库、以及带油猴脚本的内嵌浏览器。
 
 **熊猫阅读不提供书源、在线书库或任何内容源。** 书要自己导入，内容来自你的本地文件或你自己的 NAS，请确保你有权使用。
 
@@ -27,7 +27,7 @@
 
 支持 **iOS / iPadOS 15.0 及以上**。
 
-**[前往 GitHub Releases 下载](https://github.com/Craveyou/legado-ios/releases)** — 当前版本 **b155**（0.2.68 build 155）。请下载附件中的 `.ipa` 文件；`Source code` 是源码压缩包。**未签名 IPA 无法在 iOS 上点击直装**，需经以下任一方式安装：
+**[前往 GitHub Releases 下载](https://github.com/Craveyou/legado-ios/releases)** — 当前版本 **b156**（0.2.69 build 156）。请下载附件中的 `.ipa` 文件；`Source code` 是源码压缩包。**未签名 IPA 无法在 iOS 上点击直装**，需经以下任一方式安装：
 
 ### 方式一：AltStore 订阅源（推荐，安装后可直接在手机端更新）
 
@@ -64,7 +64,7 @@
 **阅读与播放**
 
 - EPUB 2/3 按原书排版显示：保留 XHTML、CSS、封面、内嵌插图与表格，支持目录、书签、翻页 / 滚动，并记住阅读位置。
-- 视频用 KSPlayer 内核，支持 mkv 等常见格式与外挂字幕；进入即显示首帧封面，点播放自动全屏；退出后记住播放位置，下次从上次的秒数继续（正常播完自动清除）。
+- 视频用 AetherEngine 内核（FFmpeg 解封装 + Metal 渲染），支持 mkv 等常见格式与外挂字幕；进入即显示首帧封面，点播放自动全屏；退出后记住播放位置，下次从上次的秒数继续（正常播完自动清除）。
 - 大图浏览支持双指捏合缩放、双击适应屏幕、上滑关闭、末页再左滑退出，退出后回到刚才看的那张图。
 
 ## 应用截图

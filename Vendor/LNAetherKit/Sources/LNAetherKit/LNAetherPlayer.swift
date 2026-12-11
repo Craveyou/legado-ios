@@ -177,6 +177,20 @@ public final class LNAetherPlayer {
     public func play() { engine.play() }
     public func pause() { engine.pause() }
 
+    /// 进过后台、视频管线被引擎拆掉时为 true。
+    ///
+    /// Aether 在 `didEnterBackground` 后过了 grace 窗口（默认 15 秒）会
+    /// `releaseVideoPipelineForBackground()` → `stopInternal()`，把解封装、解码会话、
+    /// AVIO 连接全释放，state 改成 `.paused`。**它只拆不建** —— 源码注释原话是
+    /// "host will reload + repause on foreground return"，重建责任在宿主。
+    public var needsForegroundRestore: Bool { engine.needsForegroundVideoRestore }
+
+    /// 从当前位置重建管线。引擎没拆过就什么都不做（幂等）。
+    public func reloadAfterForeground() async {
+        guard engine.needsForegroundVideoRestore else { return }
+        try? await engine.reloadAtCurrentPosition()
+    }
+
     public func seek(to seconds: Double, exact: Bool = true) {
         Task { @MainActor in
             await self.engine.seek(to: max(0, seconds), exact: exact)

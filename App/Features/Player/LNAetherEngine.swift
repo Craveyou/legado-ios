@@ -74,6 +74,11 @@ final class LNAetherEngine: LNPlayerEngine {
         player.load(url: url, headers: headers, startAt: startAt)
     }
 
+    /// 后台超过 grace 窗口后引擎会拆掉视频管线，回前台必须由宿主重建。
+    var needsForegroundRestore: Bool { player.needsForegroundRestore }
+
+    func reloadAfterForeground() async { await player.reloadAfterForeground() }
+
     func play() { player.play() }
     func pause() { player.pause() }
 
