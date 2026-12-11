@@ -91,8 +91,17 @@ struct LNVideoView: View {
     /// 这次按下是否已经转入亮度/音量滑动
     @State private var isLeveling = false
 
-    /// 画面旋转角度（0 / 90 / 180 / 270），只转画面，不动设备方向
+    /// 画面旋转角度（0 / 90 / 180 / 270），只转播放界面，不动设备方向
     @State private var videoRotation: Int = 0
+
+    /// 单击 / 双击判定
+    @State private var lastTapAt: Date?
+    @State private var pendingTapTask: Task<Void, Never>?
+    /// 双击两侧跳转的提示（「+10 秒」/「-10 秒」）
+    @State private var seekHint: String?
+    @State private var seekHintTask: Task<Void, Never>?
+    /// 字幕面板
+    @State private var showSubtitlePanel = false
 
     // MARK: 亮度 / 音量手势
 
@@ -171,6 +180,8 @@ struct LNVideoView: View {
             hideTask?.cancel()
             hudTask?.cancel()
             pendingSeekTask?.cancel()
+            pendingTapTask?.cancel()
+            seekHintTask?.cancel()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -193,6 +204,7 @@ struct LNVideoView: View {
             // 旋转只在全屏有意义，回到内嵌小卡片就摆正
             videoRotation = 0
             isBoosting = false
+            showSubtitlePanel = false
             if current > 0 {
                 LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
             }
@@ -211,21 +223,17 @@ struct LNVideoView: View {
     private func playerArea(_ engine: LNAetherEngine, fullscreen: Bool) -> some View {
         // 全屏是「画面铺满整屏、控件躲开安全区」，所以把窗口安全区传下去，
         // 由控制层各自加进 padding：横屏躲刘海，竖屏躲灵动岛与 home indicator。
-        let safe = fullscreen ? windowSafeInsets : EdgeInsets()
+        // 画面转 90° 时安全区跟着换边（顶 ↔ 左、底 ↔ 右），否则控件会贴到灵动岛下面。
+        let base = fullscreen ? windowSafeInsets : EdgeInsets()
+        let quarterTurn = fullscreen && videoRotation % 180 != 0
+        let safe = quarterTurn
+            ? EdgeInsets(top: base.leading, leading: base.top, bottom: base.trailing, trailing: base.bottom)
+            : base
+
         return ZStack {
             Color.black
-            // 画面层。旋转是「转画面」不是「转设备」：只把这个视图转 90°，
-            // 窗口方向、背后的阅读页一概不动（早先走 requestGeometryUpdate 是错的，
-            // 那会把整个 App 转过去，退出全屏后阅读页还是横的）。
-            GeometryReader { geo in
-                let quarter = fullscreen && videoRotation % 180 != 0
-                LNPlayerSurface(view: engine.surface)
-                    .frame(width: quarter ? geo.size.height : geo.size.width,
-                           height: quarter ? geo.size.width : geo.size.height)
-                    .rotationEffect(.degrees(fullscreen ? Double(videoRotation) : 0))
-                    .frame(width: geo.size.width, height: geo.size.height)
-            }
-            .id(surfaceEpoch)
+            LNPlayerSurface(view: engine.surface)
+                .id(surfaceEpoch)
 
             if !isPlaying, current < 1, let coverImage {
                 Image(uiImage: coverImage)
@@ -234,8 +242,8 @@ struct LNVideoView: View {
                     .allowsHitTesting(false)
             }
 
-            // 手势层：单击唤回控制层 / 左半屏上下滑亮度 / 右半屏上下滑音量 / 长按 2 倍速。
-            // 三种手势共用一个 DragGesture 自己判 —— SwiftUI 里 tap / drag / longPress
+            // 手势层：单击唤回控制层 / 双击跳转或暂停 / 左半屏上下滑亮度 / 右半屏音量 / 长按 2 倍速。
+            // 全部由**一个** DragGesture 自己分派 —— SwiftUI 里 tap / drag / longPress
             // 叠在同一个视图上会互相抢识别，长按经常收不到抬手回调。
             //
             // 只在全屏挂：内嵌小卡片嵌在阅读页的 ScrollView 里，`minimumDistance: 0`
@@ -244,7 +252,7 @@ struct LNVideoView: View {
                 if fullscreen {
                     Color.clear
                         .contentShape(Rectangle())
-                        .gesture(surfaceGesture(width: geo.size.width))
+                        .gesture(surfaceGesture(size: geo.size))
                 } else {
                     Color.clear
                         .contentShape(Rectangle())
@@ -258,6 +266,9 @@ struct LNVideoView: View {
             // 亮度 / 音量手势的实时读数
             levelHUD
 
+            // 双击左 / 右侧的快退快进提示
+            seekHintBadge
+
             // 常驻不重建：Plozz 用 `.opacity` + `allowsHitTesting` 而不是从层级里移除，
             // 这样淡出期间拖动状态不会丢，也不会因为重建产生一次闪烁。
             controls(engine, fullscreen: fullscreen, safe: safe)
@@ -269,11 +280,23 @@ struct LNVideoView: View {
         .contentShape(Rectangle())
     }
 
+    /// 全屏容器。
+    ///
+    /// 旋转转的是**整个播放界面**（画面 + 进度条 + 按钮一起转 90°），
+    /// 不是设备方向：背后的阅读页、窗口方向一概不动。早先走 `requestGeometryUpdate`
+    /// 会把整个 App 转过去，退出全屏后阅读页还是横的，那是错的。
     private func fullscreenArea(_ engine: LNAetherEngine) -> some View {
-        playerArea(engine, fullscreen: true)
-            .ignoresSafeArea()
-            .statusBar(hidden: true)
-            .preferredColorScheme(.dark)
+        GeometryReader { geo in
+            let quarterTurn = videoRotation % 180 != 0
+            playerArea(engine, fullscreen: true)
+                .frame(width: quarterTurn ? geo.size.height : geo.size.width,
+                       height: quarterTurn ? geo.size.width : geo.size.height)
+                .rotationEffect(.degrees(Double(videoRotation)))
+                .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea()
+        .statusBar(hidden: true)
+        .preferredColorScheme(.dark)
     }
 
     /// 当前窗口的安全区插入值。
@@ -304,15 +327,15 @@ struct LNVideoView: View {
 
     /// 画面上的统一手势。
     ///
-    /// 用**一个** `DragGesture(minimumDistance: 0)` 自己分派三种意图，而不是把
-    /// tap / drag / longPress 三个手势叠在同一个视图上 —— 那样长按和拖动会互相抢
-    /// 识别，长按成功后抬手回调经常收不到，倍速就卡在 2x 回不来；点击也可能被长按吞掉。
+    /// 用**一个** `DragGesture(minimumDistance: 0)` 自己分派所有意图，而不是把
+    /// tap / drag / longPress 三个手势叠在同一个视图上 —— 那样它们会互相抢识别，
+    /// 长按成功后抬手回调经常收不到，倍速就卡在 2x 回不来；点击也可能被长按吞掉。
     ///
     /// 规则：
-    ///   - 按下后 0.4 秒没动 → 长按（2 倍速）
+    ///   - 按下后 0.2 秒没动 → 长按（2 倍速）
     ///   - 移动超过 10pt → 左半屏亮度 / 右半屏音量，长按作废
-    ///   - 没动也没到 0.4 秒就抬手 → 点击（切换控制层）
-    private func surfaceGesture(width: CGFloat) -> some Gesture {
+    ///   - 没动、没长按就抬手 → 单击（切换控制层）/ 双击（中央暂停、两侧 ±10 秒）
+    private func surfaceGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if dragAnchor == nil {
@@ -321,7 +344,7 @@ struct LNVideoView: View {
                     didLongPress = false
                     pressTask?.cancel()
                     pressTask = Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        try? await Task.sleep(nanoseconds: 200_000_000)
                         guard !Task.isCancelled, !isLeveling else { return }
                         // 不管有没有真的加速（暂停时不加速），都算长按过，
                         // 抬手时不要再补一次「点击」
@@ -338,7 +361,7 @@ struct LNVideoView: View {
                 if isBoosting { endBoost() }
                 if !isLeveling {
                     isLeveling = true
-                    let kind: HUDKind = value.startLocation.x < width / 2 ? .brightness : .volume
+                    let kind: HUDKind = value.startLocation.x < size.width / 2 ? .brightness : .volume
                     let start: Float = kind == .brightness
                         ? Float(UIScreen.main.brightness)
                         : LNSystemVolume.current
@@ -372,9 +395,66 @@ struct LNVideoView: View {
                     scheduleHUDHide()
                     scheduleAutoHide()
                 } else if !wasLongPress {
-                    toggleControls()
+                    handleSurfaceTap(at: value.location, size: size)
                 }
             }
+    }
+
+    /// 单击 / 双击分派。
+    ///
+    /// 单击要等一下（320ms）才能确认不是双击，所以延迟执行；这期间来了第二次点击
+    /// 就取消单击，改走双击。
+    private func handleSurfaceTap(at location: CGPoint, size: CGSize) {
+        let now = Date()
+        if let last = lastTapAt, now.timeIntervalSince(last) < 0.32 {
+            lastTapAt = nil
+            pendingTapTask?.cancel()
+            pendingTapTask = nil
+            performDoubleTap(at: location, size: size)
+            return
+        }
+        lastTapAt = now
+        pendingTapTask?.cancel()
+        pendingTapTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 320_000_000)
+            guard !Task.isCancelled else { return }
+            lastTapAt = nil
+            toggleControls()
+        }
+    }
+
+    /// 双击：中间暂停/播放，左侧后退 10 秒，右侧前进 10 秒。
+    private func performDoubleTap(at location: CGPoint, size: CGSize) {
+        // 画面转 90° 后，视觉上的左右对应视图坐标的 y 轴
+        let turned = videoRotation % 180 != 0
+        let along = turned ? location.y : location.x
+        let extent = turned ? size.height : size.width
+        let third = extent / 3
+
+        if along < third {
+            skip(by: -10)
+        } else if along > extent - third {
+            skip(by: 10)
+        } else if let engine {
+            togglePlayback(engine, fullscreen: true)
+        }
+    }
+
+    private func skip(by seconds: Double) {
+        guard let engine, duration > 0 else { return }
+        let target = min(max(current + seconds, 0), max(duration - 0.5, 0))
+        commitSeek(engine, to: target)
+        showSeekHint(seconds)
+    }
+
+    private func showSeekHint(_ seconds: Double) {
+        seekHint = seconds > 0 ? "+\(Int(seconds)) 秒" : "\(Int(seconds)) 秒"
+        seekHintTask?.cancel()
+        seekHintTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.15)) { seekHint = nil }
+        }
     }
 
     private func scheduleHUDHide() {
@@ -420,6 +500,22 @@ struct LNVideoView: View {
             )
             .allowsHitTesting(false)
             .transition(.opacity)
+        }
+    }
+
+    /// 双击两侧的快退 / 快进提示。
+    @ViewBuilder
+    private var seekHintBadge: some View {
+        if let seekHint {
+            Text(seekHint)
+                .font(.system(size: 15, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(Color.black.opacity(0.55)))
+                .allowsHitTesting(false)
+                .transition(.opacity)
         }
     }
 
@@ -551,6 +647,16 @@ struct LNVideoView: View {
                 HStack {
                     Spacer(minLength: 0)
                     ratePanel(engine)
+                }
+                .padding(.trailing, trailingInset(fullscreen, safe))
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+
+            // 字幕面板：同一个位置滑出，和倍速互斥
+            if showSubtitlePanel {
+                HStack {
+                    Spacer(minLength: 0)
+                    subtitlePanel(engine)
                 }
                 .padding(.trailing, trailingInset(fullscreen, safe))
                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -724,11 +830,64 @@ struct LNVideoView: View {
         value == 1 ? "1x" : String(format: "%gx", value)
     }
 
-    /// 把画面本身转 90°（0 → 90 → 180 → 270 循环）。
+    /// 字幕面板：和倍速面板同一套形态，列出同目录发现的外挂字幕。
+    private func subtitlePanel(_ engine: LNAetherEngine) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if subtitleFiles.isEmpty {
+                Text("同目录没有字幕文件")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .padding(.horizontal, 20)
+                    .frame(height: Metrics.rateRowHeight)
+            } else {
+                ForEach(subtitleFiles, id: \.self) { file in
+                    Button {
+                        selectedSubtitle = file
+                        engine.attachExternalSubtitle(url: file)
+                        withAnimation(.easeOut(duration: 0.18)) { showSubtitlePanel = false }
+                        scheduleAutoHide()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 14, weight: .semibold))
+                                .opacity(selectedSubtitle == file ? 1 : 0)
+                            Text(file.lastPathComponent)
+                                .font(.system(size: 14))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .frame(height: Metrics.rateRowHeight)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(width: Metrics.ratePanelWidth + 40)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: Metrics.ratePanelCorner, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: Metrics.ratePanelCorner, style: .continuous)
+                    .fill(Color.black.opacity(0.35))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Metrics.ratePanelCorner, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 0.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.ratePanelCorner, style: .continuous))
+        .padding(.vertical, 24)
+    }
+
+    /// 把整个播放界面转 90°（0 → 90 → 180 → 270 循环）。
     ///
     /// 早先这里走的是 `requestGeometryUpdate`，那是**转设备**：整个 App 的窗口方向
-    /// 都会跟着变，退出全屏后阅读页还是横的。用户要的是「画面转」，所以只对画面层
-    /// 做 `rotationEffect`，并在旋转后交换宽高，保证转完仍然铺满。
+    /// 都会跟着变，退出全屏后阅读页还是横的。现在只对播放界面做 `rotationEffect`，
+    /// 画面、进度条、按钮一起转，窗口方向一概不动。
     private func rotateVideo() {
         withAnimation(.easeInOut(duration: 0.22)) {
             videoRotation = (videoRotation + 90) % 360
@@ -781,8 +940,28 @@ struct LNVideoView: View {
                     .font(.system(size: Metrics.labelFontSize, weight: .medium))
                     .foregroundStyle(.white.opacity(0.92))
 
+                // 字幕：常显（同目录没有字幕时点开也会说明）
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) { showRatePanel.toggle() }
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        showSubtitlePanel.toggle()
+                        showRatePanel = false
+                    }
+                    hideTask?.cancel()
+                } label: {
+                    Image(systemName: "captions.bubble")
+                        .font(.system(size: Metrics.sideGlyph, weight: .regular))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("字幕")
+
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        showRatePanel.toggle()
+                        showSubtitlePanel = false
+                    }
                     hideTask?.cancel()
                 } label: {
                     Text(rateLabel)
@@ -881,6 +1060,10 @@ struct LNVideoView: View {
             withAnimation(.easeOut(duration: 0.18)) { showRatePanel = false }
             return
         }
+        if showSubtitlePanel {
+            withAnimation(.easeOut(duration: 0.18)) { showSubtitlePanel = false }
+            return
+        }
         if showInfo {
             withAnimation(.easeIn(duration: 0.15)) { showInfo = false }
             return
@@ -901,10 +1084,10 @@ struct LNVideoView: View {
     /// 显隐曲线取 `PlayerControls.swift:355` 的 `.easeInOut(0.25)`。
     private func scheduleAutoHide() {
         hideTask?.cancel()
-        guard isPlaying, !showInfo, !showRatePanel else { return }
+        guard isPlaying, !showInfo, !showRatePanel, !showSubtitlePanel else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(Metrics.inactivityGrace * 1_000_000_000))
-            guard !Task.isCancelled, isPlaying, !showInfo, !showRatePanel else { return }
+            guard !Task.isCancelled, isPlaying, !showInfo, !showRatePanel, !showSubtitlePanel else { return }
             withAnimation(.easeInOut(duration: 0.25)) { controlsVisible = false }
             hideTask = nil
         }
