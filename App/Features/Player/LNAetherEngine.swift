@@ -70,8 +70,8 @@ final class LNAetherEngine: LNPlayerEngine {
         }
     }
 
-    func load(url: URL, headers: [String: String], startAt: TimeInterval) {
-        player.load(url: url, headers: headers, startAt: startAt)
+    func load(url: URL, headers: [String: String], startAt: TimeInterval, autoplay: Bool) {
+        player.load(url: url, headers: headers, startAt: startAt, autoplay: autoplay)
     }
 
     /// 后台超过 grace 窗口后引擎会拆掉视频管线，回前台必须由宿主重建。

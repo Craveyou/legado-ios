@@ -45,6 +45,9 @@ struct LNVideoView: View {
     @State private var current: Double = 0
     @State private var isPlaying = false
     @State private var rate: Float = 1.0
+    /// 刚改过倍速的时间点：内核改速率时时钟要重锚，可能瞬时抖出一次 `.paused`。
+    /// 那会让控制层弹出来、播放图标闪一下，看起来就是「切倍速卡一下」。窗口内忽略。
+    @State private var rateChangeAt: Date?
 
     /// 续播位置与落盘节流
     @State private var resumeSeconds: Double = 0
@@ -177,11 +180,17 @@ struct LNVideoView: View {
         }
         .task(id: item.path) { await load() }
         .onDisappear {
-            hideTask?.cancel()
-            hudTask?.cancel()
-            pendingSeekTask?.cancel()
-            pendingTapTask?.cancel()
-            seekHintTask?.cancel()
+            // 全屏 cover 还挂着时不算真的离开（否则会把正在全屏播的引擎掐掉）
+            guard !showFullscreen else {
+                hideTask?.cancel()
+                hudTask?.cancel()
+                pendingSeekTask?.cancel()
+                pendingTapTask?.cancel()
+                seekHintTask?.cancel()
+                pressTask?.cancel()
+                return
+            }
+            teardownPlayback()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -231,70 +240,101 @@ struct LNVideoView: View {
             : base
 
         return ZStack {
-            Color.black
-            LNPlayerSurface(view: engine.surface)
-                .id(surfaceEpoch)
+            // ① 画面层：跟着界面一起转
+            turnedLayer(fullscreen) {
+                ZStack {
+                    Color.black
+                    LNPlayerSurface(view: engine.surface)
+                        .id(surfaceEpoch)
 
-            if !isPlaying, current < 1, let coverImage {
-                Image(uiImage: coverImage)
-                    .resizable()
-                    .scaledToFit()
-                    .allowsHitTesting(false)
+                    if !isPlaying, current < 1, let coverImage {
+                        Image(uiImage: coverImage)
+                            .resizable()
+                            .scaledToFit()
+                            .allowsHitTesting(false)
+                    }
+                }
             }
 
-            // 手势层：单击唤回控制层 / 双击跳转或暂停 / 左半屏上下滑亮度 / 右半屏音量 / 长按 2 倍速。
-            // 全部由**一个** DragGesture 自己分派 —— SwiftUI 里 tap / drag / longPress
-            // 叠在同一个视图上会互相抢识别，长按经常收不到抬手回调。
+            // ② 手势层：**永远不旋转**，铺满整屏。
+            //
+            // 这是本轮的关键改动。早先手势层和画面一起被 rotationEffect 转过，
+            // 旋转 90° 之后它的坐标轴、命中区域都跟着歪了：左右分区变成上下分区，
+            // 屏幕边缘一段还点不到（旋转只改渲染不改布局框，命中范围仍是横着的那条）。
+            // 把它从旋转层里摘出来，坐标系就恒等于屏幕坐标，转多少度都不受影响。
             //
             // 只在全屏挂：内嵌小卡片嵌在阅读页的 ScrollView 里，`minimumDistance: 0`
             // 会跟页面滚动抢手势，上下滑视频就变成调亮度了。
             if fullscreen {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(surfaceGesture())
+                GeometryReader { geo in
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(surfaceGesture(size: geo.size))
+                }
             } else {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { toggleControls() }
             }
 
-            // 长按 2 倍速的提示：截图里是顶部居中的胶囊「▶ 2× 快进中」
-            boostBadge(safe: safe)
+            // ③ 浮层 + 控件：跟着界面一起转（和画面同一套变换，保证对齐）
+            turnedLayer(fullscreen) {
+                ZStack {
+                    // 长按 2 倍速的提示：截图里是顶部居中的胶囊「▶ 2× 快进中」
+                    boostBadge(safe: safe)
 
-            // 亮度 / 音量手势的实时读数
-            levelHUD
+                    // 亮度 / 音量手势的实时读数
+                    levelHUD
 
-            // 双击左 / 右侧的快退快进提示
-            seekHintBadge
+                    // 双击左 / 右侧的快退快进提示
+                    seekHintBadge
 
-            // 常驻不重建：Plozz 用 `.opacity` + `allowsHitTesting` 而不是从层级里移除，
-            // 这样淡出期间拖动状态不会丢，也不会因为重建产生一次闪烁。
-            controls(engine, fullscreen: fullscreen, safe: safe)
-                .opacity(controlsVisible || showInfo ? 1 : 0)
-                .allowsHitTesting(controlsVisible || showInfo)
-                .animation(.easeInOut(duration: 0.25), value: controlsVisible)
-                .animation(.easeInOut(duration: 0.25), value: showInfo)
+                    // 常驻不重建：Plozz 用 `.opacity` + `allowsHitTesting` 而不是从层级里移除，
+                    // 这样淡出期间拖动状态不会丢，也不会因为重建产生一次闪烁。
+                    controls(engine, fullscreen: fullscreen, safe: safe)
+                        .opacity(controlsVisible || showInfo ? 1 : 0)
+                        .allowsHitTesting(controlsVisible || showInfo)
+                        .animation(.easeInOut(duration: 0.25), value: controlsVisible)
+                        .animation(.easeInOut(duration: 0.25), value: showInfo)
+                }
+            }
         }
         .contentShape(Rectangle())
     }
 
+    /// 把一层内容按 `videoRotation` 整体旋转，并保证旋转后仍然铺满容器。
+    ///
+    /// 只给「画面」和「控件」用。手势层不能用 —— 见 `playerArea` 里的说明。
+    @ViewBuilder
+    private func turnedLayer<Content: View>(
+        _ enabled: Bool,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        if enabled {
+            GeometryReader { geo in
+                let quarterTurn = videoRotation % 180 != 0
+                content()
+                    .frame(width: quarterTurn ? geo.size.height : geo.size.width,
+                           height: quarterTurn ? geo.size.width : geo.size.height)
+                    .rotationEffect(.degrees(Double(videoRotation)))
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+        } else {
+            content()
+        }
+    }
+
     /// 全屏容器。
     ///
-    /// 旋转转的是**整个播放界面**（画面 + 进度条 + 按钮一起转 90°），
-    /// 不是设备方向：背后的阅读页、窗口方向一概不动。早先走 `requestGeometryUpdate`
+    /// 旋转转的是**画面与控件**（进度条、按钮一起转 90°），不是设备方向：
+    /// 背后的阅读页、窗口方向一概不动。早先走 `requestGeometryUpdate`
     /// 会把整个 App 转过去，退出全屏后阅读页还是横的，那是错的。
+    /// 手势层不参与旋转，由 `playerArea` 自己保证。
     private func fullscreenArea(_ engine: LNAetherEngine) -> some View {
-        GeometryReader { geo in
-            let quarterTurn = videoRotation % 180 != 0
-            playerArea(engine, fullscreen: true)
-                .frame(width: quarterTurn ? geo.size.height : geo.size.width,
-                       height: quarterTurn ? geo.size.width : geo.size.height)
-                .rotationEffect(.degrees(Double(videoRotation)))
-                .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .ignoresSafeArea()
-        .statusBar(hidden: true)
-        .preferredColorScheme(.dark)
+        playerArea(engine, fullscreen: true)
+            .ignoresSafeArea()
+            .statusBar(hidden: true)
+            .preferredColorScheme(.dark)
     }
 
     /// 当前窗口的安全区插入值。
@@ -307,17 +347,6 @@ struct LNVideoView: View {
                 ?? scenes.first?.windows.first else { return EdgeInsets() }
         let insets = window.safeAreaInsets
         return EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
-    }
-
-    /// 当前窗口的物理尺寸（宽高随界面方向走）。
-    ///
-    /// 手势用 `.global` 坐标空间，`location` 的量纲就是窗口坐标，所以分区一律拿这个宽度算。
-    /// 用窗口而不是 `UIScreen`：`fullScreenCover` 里的 `.global` 原点就是窗口左上角。
-    private var screenSize: CGSize {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let window = scenes.first(where: { $0.activationState == .foregroundActive })?.windows.first
-                ?? scenes.first?.windows.first else { return UIScreen.main.bounds.size }
-        return window.bounds.size
     }
 
     /// 全屏左右留白：常规边距与「安全区 + 12」取大者（刘海在左右两侧）。
@@ -345,13 +374,11 @@ struct LNVideoView: View {
     ///   - 移动超过 10pt → 左半屏亮度 / 右半屏音量，长按作废
     ///   - 没动、没长按就抬手 → 单击（切换控制层）/ 双击（中央暂停、两侧 ±10 秒）
     ///
-    /// **坐标空间用 `.global`**：界面旋转走的是 `rotationEffect`，它套在手势层外面，
-    /// 于是 `.local` 给出的坐标轴会跟着转 —— 转 90° 后按 x 分区实测变成了上下分区。
-    /// 全局坐标是窗口的物理坐标，与任何 `rotationEffect` 无关，转多少度都按屏幕左右算。
-    /// 所以左右分三区、左右半屏选亮度还是音量、上滑加下滑减，全部用全局坐标，
-    /// 旋转前后行为一致。
-    private func surfaceGesture() -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+    /// **坐标空间用默认的 `.local`**：这一层已经不在旋转层里了（见 `playerArea` 的②），
+    /// 它的局部坐标就是屏幕坐标，所以直接按 x 分左右即可，不需要换轴、也不需要全局坐标。
+    /// 之前换轴、改 `.global` 都是在「手势层跟着画面一起转」的前提下打补丁，方向永远对不上。
+    private func surfaceGesture(size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if dragAnchor == nil {
                     dragAnchor = DragAnchor(y: value.startLocation.y, value: 0, kind: .brightness)
@@ -376,7 +403,7 @@ struct LNVideoView: View {
                 if isBoosting { endBoost() }
                 if !isLeveling {
                     isLeveling = true
-                    let kind: HUDKind = value.startLocation.x < screenSize.width / 2 ? .brightness : .volume
+                    let kind: HUDKind = value.startLocation.x < size.width / 2 ? .brightness : .volume
                     let start: Float = kind == .brightness
                         ? Float(UIScreen.main.brightness)
                         : LNSystemVolume.current
@@ -410,7 +437,7 @@ struct LNVideoView: View {
                     scheduleHUDHide()
                     scheduleAutoHide()
                 } else if !wasLongPress {
-                    handleSurfaceTap(at: value.location)
+                    handleSurfaceTap(at: value.location, size: size)
                 }
             }
     }
@@ -419,13 +446,13 @@ struct LNVideoView: View {
     ///
     /// 单击要等一下（320ms）才能确认不是双击，所以延迟执行；这期间来了第二次点击
     /// 就取消单击，改走双击。
-    private func handleSurfaceTap(at location: CGPoint) {
+    private func handleSurfaceTap(at location: CGPoint, size: CGSize) {
         let now = Date()
         if let last = lastTapAt, now.timeIntervalSince(last) < 0.32 {
             lastTapAt = nil
             pendingTapTask?.cancel()
             pendingTapTask = nil
-            performDoubleTap(at: location)
+            performDoubleTap(at: location, size: size)
             return
         }
         lastTapAt = now
@@ -440,16 +467,14 @@ struct LNVideoView: View {
 
     /// 双击：中间暂停/播放，左侧后退 10 秒，右侧前进 10 秒。
     ///
-    /// `location` 是全局（屏幕）坐标，所以**不随界面旋转**：转 90° 之后，
-    /// 屏幕左边仍然算「后退」，右边仍然算「前进」。早先按局部 y 轴判断，
-    /// 转完就变成上下分区了。
-    private func performDoubleTap(at location: CGPoint) {
-        let width = screenSize.width
-        let third = width / 3
+    /// 手势层不参与旋转（见 `playerArea` 的②），所以 `location` 的 x 恒等于屏幕左右，
+    /// 按屏幕三等分就行 —— 界面转 90° 也不影响。
+    private func performDoubleTap(at location: CGPoint, size: CGSize) {
+        let third = size.width / 3
 
         if location.x < third {
             skip(by: -10)
-        } else if location.x > width - third {
+        } else if location.x > size.width - third {
             skip(by: 10)
         } else if let engine {
             togglePlayback(engine, fullscreen: true)
@@ -565,6 +590,7 @@ struct LNVideoView: View {
     private func beginBoost() {
         guard !isBoosting, isPlaying, let engine else { return }
         rateBeforeBoost = rate
+        rateChangeAt = Date()
         engine.setRate(2.0)
         withAnimation(.easeOut(duration: 0.12)) { isBoosting = true }
         hideTask?.cancel()
@@ -573,6 +599,7 @@ struct LNVideoView: View {
     /// 抬手（或手势被打断）：恢复原倍速。幂等 —— 没加速过就直接返回。
     private func endBoost() {
         guard isBoosting else { return }
+        rateChangeAt = Date()
         engine?.setRate(rateBeforeBoost)
         withAnimation(.easeOut(duration: 0.15)) { isBoosting = false }
         scheduleAutoHide()
@@ -803,8 +830,11 @@ struct LNVideoView: View {
             ForEach(Self.rateOptions, id: \.self) { value in
                 Button {
                     rate = value
+                    rateChangeAt = Date()
+                    // 先把速率交给内核，再收面板：两者同一帧做会在主线程上抢，
+                    // 面板那层毛玻璃又要整屏重算背景，叠起来就是肉眼可见的一顿。
                     engine.setRate(value)
-                    withAnimation(.easeOut(duration: 0.18)) { showRatePanel = false }
+                    withAnimation(.easeOut(duration: 0.16)) { showRatePanel = false }
                     scheduleAutoHide()
                 } label: {
                     HStack(spacing: 10) {
@@ -1159,6 +1189,12 @@ struct LNVideoView: View {
                     isPlaying = true
                     ensureAutoHide()
                 case .paused:
+                    // 倍速刚改完的那一下，内核可能先报一次 .paused 再回 .playing。
+                    // 那不是真的暂停，别让控制层弹出来、别把播放图标翻成暂停。
+                    if isPlaying, let at = rateChangeAt,
+                       Date().timeIntervalSince(at) < 0.8 {
+                        return
+                    }
                     isPlaying = false
                     hideTask?.cancel()
                     withAnimation(.easeOut(duration: 0.15)) { controlsVisible = true }
@@ -1203,17 +1239,62 @@ struct LNVideoView: View {
                 }
             }
             engine = created
-            created.load(url: targetURL, headers: targetHeaders, startAt: resumeSeconds)
+            // 章节里的内嵌卡片**不能**自动播（Aether 的 LoadOptions.autoplay 默认是 true，
+            // 早先没设这个开关，所以一进章节就自己出声了）；电影 / 直播那条路径才自动开播。
+            created.load(url: targetURL, headers: targetHeaders,
+                         startAt: resumeSeconds, autoplay: autoPresentFullscreen)
 
             if autoPresentFullscreen {
-                // 电影 / 直播：进来就全屏并从续播位置开播
-                created.play()
+                // 电影 / 直播：进来就全屏，播放由 autoplay 交给引擎自己起
                 Task { @MainActor in showFullscreen = true }
             }
         } catch {
             failed = true
             streamError = error.localizedDescription
         }
+    }
+
+    // MARK: - 收尾
+
+    /// 彻底收掉播放：停引擎、放掉画面视图、把音频会话还回去。
+    ///
+    /// 之前 `onDisappear` 只取消了几个计时器，引擎还活着 —— 配合工程里的
+    /// `UIBackgroundModes = audio`，退出阅读页（或退到后台）之后声音会继续播。
+    /// 这里必须显式 `stop()`，并把 `url` 清空，否则视图再出现时 `load()` 会被
+    /// `guard url == nil` 挡掉，一直转菊花。
+    private func teardownPlayback() {
+        hideTask?.cancel()
+        hudTask?.cancel()
+        pendingSeekTask?.cancel()
+        pendingTapTask?.cancel()
+        seekHintTask?.cancel()
+        pressTask?.cancel()
+
+        if current > 0 {
+            LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
+        }
+
+        engine?.stop()
+        engine = nil
+        url = nil
+        isPlaying = false
+        current = 0
+        duration = 0
+        controlsVisible = true
+        showInfo = false
+        showRatePanel = false
+        showSubtitlePanel = false
+        isBoosting = false
+        isScrubbing = false
+        pendingSeek = nil
+        videoRotation = 0
+        rate = 1.0
+        rateChangeAt = nil
+        wasPlayingBeforeBackground = false
+
+        // 让出音频会话：不这么做，App 进后台时系统仍认为有音频在播，
+        // 配合后台音频权限就会一直出声。
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
     /// 播放失败：流式失败先回退整文件下载；下载模式再失败才亮错误卡片

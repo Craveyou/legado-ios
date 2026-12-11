@@ -177,7 +177,7 @@ struct LNAetherCheckView: View {
             }
             self.engine = engine
             playingName = entry.name
-            engine.load(url: url, headers: headers, startAt: 0)
+            engine.load(url: url, headers: headers, startAt: 0, autoplay: false)
             message = "已加载：\(entry.name)\n\(url.absoluteString)"
         } catch {
             message = "初始化引擎失败：\(error.localizedDescription)"

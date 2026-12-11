@@ -160,13 +160,20 @@ public final class LNAetherPlayer {
 
     // MARK: - 传输控制
 
-    public func load(url: URL, headers: [String: String], startAt: Double = 0) {
+    /// 装载媒体。
+    ///
+    /// `autoplay` 必须显式传：Aether 的 `LoadOptions.autoplay` **默认是 true**
+    /// （`PlayerState.swift`：`public var autoplay: Bool = true`），走的是
+    /// `loadPerformsAutostart` 那条路 —— 装载完成就直接 `host.play()` + `state = .playing`。
+    /// 早先这里没设，注释写着「不自动 play」，实际上章节里的视频一进页面就自己播了。
+    public func load(url: URL, headers: [String: String], startAt: Double = 0, autoplay: Bool = false) {
         var options = LoadOptions()
         options.httpHeaders = headers
+        // false = 诚实的暂停挂载：不自动起播，装载完停在 .paused，等宿主点播放
+        options.autoplay = autoplay
         let start: Double? = startAt > 1 ? startAt : nil
         Task { @MainActor in
             do {
-                // 不自动 play：阅读页里要等用户点播放（与旧实现一致，避免一进页面就出声）
                 _ = try await self.engine.load(url: url, startPosition: start, options: options)
             } catch {
                 self.onState?(.failed(error.localizedDescription))

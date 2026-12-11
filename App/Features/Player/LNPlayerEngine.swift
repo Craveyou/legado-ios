@@ -55,7 +55,8 @@ protocol LNPlayerEngine: AnyObject {
     var audioTracks: [LNMediaTrack] { get }
     var subtitleTracks: [LNMediaTrack] { get }
 
-    func load(url: URL, headers: [String: String], startAt: TimeInterval)
+    /// 装载媒体。`autoplay = false` 时装载完停在暂停态，等用户点播放。
+    func load(url: URL, headers: [String: String], startAt: TimeInterval, autoplay: Bool)
     func play()
     func pause()
     func seek(to time: TimeInterval, precise: Bool)
