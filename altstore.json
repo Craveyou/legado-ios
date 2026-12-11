@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.74",
+          "buildVersion": "161",
+          "date": "2026-12-11",
+          "localizedDescription": "b161：① ✕ 改为「关闭播放」——按下即暂停、位置落盘，全屏时同时退出播放界面回到章节（原先内嵌态按 ✕ 反而去开全屏，语义是反的）；② 修旋转后手势分区不跟随界面——手势层拿的是屏幕坐标而用户看的是转过 90° 的界面，现在先把触摸点换算回界面坐标再分区，双击左中右、亮度音量半屏、上下滑方向全部跟随界面。请验：全屏点 ✕ 应立刻静音并退回章节、再进全屏接着上次位置；旋转后双击屏幕四个角与中间，确认左/中/右分区跟着界面走，若前进后退反了说明 90°/270° 换算方向需对调。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b161/Legado-xiaohuanxiong-ios26-b161-unsigned.ipa",
+          "size": 19774484,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.73",
           "buildVersion": "160",
           "date": "2026-12-11",
