@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.73",
+          "buildVersion": "160",
+          "date": "2026-12-11",
+          "localizedDescription": "b160：① 手势区域换成结构性修法——把手势层从旋转层里摘出来，只转画面和控件，手势层恒等于屏幕坐标，旋转后左右分区不再变上下、边缘也能点到；② 修章节里的视频自动播放——Aether 的 LoadOptions.autoplay 默认是 true，之前没设，一进章节就自己出声，现在只有电影/直播才自动开播；③ 修退出视频后还在后台出声——离开页面即停止引擎并归还音频会话；④ 切倍速时的顿挫做了缓解。请验：章节里视频进来应停在封面不动、点播放才响；播放中返回上一页应立即静音；全屏旋转后双击左/中/右三区、左右半屏上下滑。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b160/Legado-xiaohuanxiong-ios26-b160-unsigned.ipa",
+          "size": 19775094,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.72",
           "buildVersion": "159",
           "date": "2026-12-11",
