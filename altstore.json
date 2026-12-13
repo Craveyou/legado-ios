@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.80",
+          "buildVersion": "167",
+          "date": "2026-12-14",
+          "localizedDescription": "b167：外挂字幕修复。① 字幕面板不再一律说「同目录没有字幕文件」，改为三种实况：读取目录失败 / 真没字幕 / 找到 N 个但读取失败（附错误）；② 早挂的字幕不再被 Aether 建会话时冲掉 —— 首次出画面会补挂一次；③ 流式失败回退下载会新建引擎，已选字幕会带过去；④ 命名双向匹配（含「字幕名比视频名短」这种情况）；⑤ 同目录其它字幕可手选，另会翻一层 Subs/字幕 子目录；⑥ 绕过旧索引快照 + 点开面板自动重扫。请验：同名 srt 是否自动挂载并出字；若仍不出，把字幕面板上的提示原文告诉我。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b167/Legado-xiaohuanxiong-ios26-b167-unsigned.ipa",
+          "size": 19819829,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.79",
           "buildVersion": "166",
           "date": "2026-12-13",
