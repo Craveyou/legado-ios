@@ -40,6 +40,61 @@ struct LocalBookDetailView: View {
 
     private var currentBook: Book { library.books.first { $0.bookUrl == book.bookUrl } ?? book }
 
+    /// 目录卡片里展示的 8 章：从上次读到那一章附近取一段。
+    ///
+    /// 没读过、或索引对不上（重新分章后）就仍然从第 1 章开始。
+    private var previewChapters: [BookChapter] {
+        let all = model.chapters
+        let span = 8
+        guard all.count > span,
+              BookReadingPresentation.hasStarted(currentBook),
+              let position = all.firstIndex(where: { $0.index == currentBook.durChapterIndex })
+        else { return Array(all.prefix(span)) }
+
+        // 当前章放在第 3 行左右：上面留 2 章当上下文，贴首尾时自动收边
+        let start = max(0, min(position - 2, all.count - span))
+        return Array(all[start..<(start + span)])
+    }
+
+    /// 这段之前还有多少章（用来显示「前面还有 N 章」并直达全部目录）
+    private var previewLeadingCount: Int {
+        guard let first = previewChapters.first,
+              let index = model.chapters.firstIndex(where: { $0.id == first.id }) else { return 0 }
+        return index
+    }
+
+    /// 目录卡片里的一行；上次读到的那章用主题色标出来。
+    private func chapterRow(_ chapter: BookChapter) -> some View {
+        let isCurrent = BookReadingPresentation.hasStarted(currentBook)
+            && chapter.index == currentBook.durChapterIndex
+        return HStack(spacing: 12) {
+            Text(String(format: "%02d", chapter.index + 1))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(isCurrent ? ReadingTheme.accent : .tertiary)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(chapter.title)
+                    .font(.subheadline)
+                    .foregroundStyle(isCurrent ? ReadingTheme.accent : .primary)
+                    .lineLimit(2)
+                if isCurrent {
+                    Text("上次读到")
+                        .font(.caption2)
+                        .foregroundStyle(ReadingTheme.accent)
+                }
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.caption.bold())
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(isCurrent
+                            ? "第 \(chapter.index + 1) 章 \(chapter.title)，上次读到"
+                            : "第 \(chapter.index + 1) 章 \(chapter.title)")
+    }
+
     var body: some View {
         let book = currentBook
         ScrollView {
@@ -72,22 +127,36 @@ struct LocalBookDetailView: View {
                         } else if let error = model.errorMessage {
                             ContentUnavailableView("无法读取本地书", systemImage: "doc.badge.ellipsis", description: Text(error))
                         } else {
-                            ForEach(model.chapters.prefix(8)) { chapter in
+                            // 卡片只放 8 章，但不再固定从第 1 章开始：读过之后
+                            // 显示上次读到那章附近的一段（前 2 后 5），否则读到几百章时
+                            // 这里还在展示 1–8 章，等于没用。
+                            if previewLeadingCount > 0 {
+                                Divider()
+                                Button {
+                                    showsTableOfContents = true
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "ellipsis")
+                                        Text("前面还有 \(previewLeadingCount) 章")
+                                        Spacer()
+                                    }
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.vertical, 8)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("前面还有 \(previewLeadingCount) 章，打开全部目录")
+                            }
+                            ForEach(previewChapters) { chapter in
                                 Divider()
                                 NavigationLink {
                                     ReaderView(book: book, chapters: model.chapters, initialIndex: chapter.index)
                                 } label: {
-                                    HStack(spacing: 12) {
-                                        Text(String(format: "%02d", chapter.index + 1))
-                                            .font(.caption.monospacedDigit()).foregroundStyle(.tertiary).frame(width: 28)
-                                        Text(chapter.title).font(.subheadline).foregroundStyle(.primary).lineLimit(2)
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-                                    }
-                                    .padding(.vertical, 12)
+                                    chapterRow(chapter)
                                 }
                             }
-                            if model.chapters.count > 8 {
+                            if model.chapters.count > previewChapters.count {
                                 Divider()
                                 Button("查看全部目录", systemImage: "list.bullet") {
                                     showsTableOfContents = true
@@ -143,31 +212,103 @@ private struct LocalBookTableOfContentsView: View {
         return descending ? Array(filtered.reversed()) : filtered
     }
 
+    /// 上次读到的章节。书架里只记 `durChapterIndex`，重新分章 / 换规则后可能对不上 —— 那样就没有定位目标。
+    /// 完全没开读过的书也不定位，否则每次打开目录都跳到第一章。
+    private var readingChapter: BookChapter? {
+        guard BookReadingPresentation.hasStarted(book) else { return nil }
+        return chapters.first { $0.index == book.durChapterIndex }
+    }
+
+    /// 定位目标是否还在当前列表里（搜索关键字 / 倒序后可能被过滤掉）
+    private var canLocate: Bool {
+        guard let readingChapter else { return false }
+        return displayed.contains { $0.id == readingChapter.id }
+    }
+
     var body: some View {
         NavigationStack {
-            List(displayed) { chapter in
-                NavigationLink {
-                    ReaderView(book: book, chapters: chapters, initialIndex: chapter.index)
-                } label: {
-                    HStack {
-                        Text("\(chapter.index + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
-                        Text(chapter.title).lineLimit(2)
-                        Spacer()
-                        if chapter.index == book.durChapterIndex {
-                            Image(systemName: "location.fill").foregroundStyle(ReadingTheme.accent)
+            ScrollViewReader { proxy in
+                List(displayed) { chapter in
+                    NavigationLink {
+                        ReaderView(book: book, chapters: chapters, initialIndex: chapter.index)
+                    } label: {
+                        row(chapter)
+                    }
+                    .id(chapter.index)
+                }
+                .searchable(text: $query, prompt: "搜索目录")
+                .navigationTitle("目录")
+                .navigationBarTitleDisplayMode(.inline)
+                .task {
+                    // 打开就定位到上次读到的那一章。sheet 首次出现时行还没建出来，
+                    // 直接 `scrollTo` 会落空，等一帧布局再滚。
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    scrollToReadingChapter(proxy, animated: false)
+                }
+                .onChange(of: descending) { _, _ in
+                    // 倒序后章节从下往上排，同样自动回到上次读到的位置
+                    scrollToReadingChapter(proxy, animated: true)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("定位", systemImage: "location") {
+                            scrollToReadingChapter(proxy, animated: true)
                         }
+                        .disabled(!canLocate)
+                        .accessibilityLabel("定位到上次读到的章节")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(descending ? "正序" : "倒序", systemImage: "arrow.up.arrow.down") { descending.toggle() }
+                            .accessibilityLabel(descending ? "改为正序排列" : "改为倒序排列")
                     }
                 }
             }
-            .searchable(text: $query, prompt: "搜索目录")
-            .navigationTitle("目录")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(descending ? "正序" : "倒序", systemImage: "arrow.up.arrow.down") { descending.toggle() }
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ chapter: BookChapter) -> some View {
+        let isCurrent = readingChapter?.id == chapter.id
+        HStack(spacing: 12) {
+            Text("\(chapter.index + 1)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(isCurrent ? ReadingTheme.accent : .secondary)
+                .frame(width: 42, alignment: .trailing)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(chapter.title)
+                    .lineLimit(2)
+                    .foregroundStyle(isCurrent ? ReadingTheme.accent : .primary)
+                if isCurrent {
+                    Text("上次读到")
+                        .font(.caption2)
+                        .foregroundStyle(ReadingTheme.accent)
                 }
             }
+
+            Spacer(minLength: 8)
+
+            if isCurrent {
+                Image(systemName: "location.fill")
+                    .foregroundStyle(ReadingTheme.accent)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(isCurrent
+                            ? "第 \(chapter.index + 1) 章 \(chapter.title)，上次读到"
+                            : "第 \(chapter.index + 1) 章 \(chapter.title)")
+    }
+
+    private func scrollToReadingChapter(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard canLocate, let chapter = readingChapter else { return }
+        if animated {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                proxy.scrollTo(chapter.index, anchor: .center)
+            }
+        } else {
+            proxy.scrollTo(chapter.index, anchor: .center)
         }
     }
 }
