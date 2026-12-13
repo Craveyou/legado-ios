@@ -56,6 +56,10 @@ struct LNVideoView: View {
     /// 同目录外挂字幕（已下载到本地）
     @State private var subtitleFiles: [URL] = []
     @State private var selectedSubtitle: URL?
+    /// 空态要说的话（没字幕 / 读不到目录 / 找得到但下载失败）。nil = 还没扫或扫到了
+    @State private var subtitleScanNote: String?
+    /// 早挂的字幕在引擎建立会话后可能被冲掉：留着，等第一次出画面再补挂一次
+    @State private var pendingSubtitleReattach: URL?
 
     @State private var coverImage: UIImage?
     @State private var showFullscreen = false
@@ -906,12 +910,12 @@ struct LNVideoView: View {
             }
             Section("字幕") {
                 if subtitleFiles.isEmpty {
-                    Text("同目录没有找到字幕文件")
+                    Text(subtitleScanNote ?? "媒体自带字幕：可在音轨 / 字幕菜单里切换")
                 } else {
                     ForEach(subtitleFiles, id: \.self) { file in
                         Button {
                             selectedSubtitle = file
-                            engine.attachExternalSubtitle(url: file)
+                            attachSubtitle(file, on: engine)
                         } label: {
                             if selectedSubtitle == file {
                                 Label(file.lastPathComponent, systemImage: "checkmark")
@@ -998,7 +1002,7 @@ struct LNVideoView: View {
     private func subtitlePanel(_ engine: LNAetherEngine) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if subtitleFiles.isEmpty {
-                Text("同目录没有字幕文件")
+                Text(subtitleScanNote ?? "没有发现字幕文件")
                     .font(.system(size: 14))
                     .foregroundStyle(.white.opacity(0.7))
                     .padding(.horizontal, 20)
@@ -1007,7 +1011,7 @@ struct LNVideoView: View {
                 ForEach(subtitleFiles, id: \.self) { file in
                     Button {
                         selectedSubtitle = file
-                        engine.attachExternalSubtitle(url: file)
+                        attachSubtitle(file, on: engine)
                         withAnimation(.easeOut(duration: 0.18)) { showSubtitlePanel = false }
                         scheduleAutoHide()
                     } label: {
@@ -1110,6 +1114,10 @@ struct LNVideoView: View {
                 // 字幕：常显（同目录没有字幕时点开也会说明）
                 Button {
                     guard !controlsSuppressed else { return }
+                    // 上次扫描空手而归（目录没读到 / 字幕是刚加进去的）→ 点开时重扫一遍
+                    if subtitleFiles.isEmpty {
+                        Task { await loadSiblingSubtitles(force: true) }
+                    }
                     withAnimation(.easeOut(duration: 0.18)) {
                         showSubtitlePanel.toggle()
                         showRatePanel = false
@@ -1315,6 +1323,7 @@ struct LNVideoView: View {
                 case .playing:
                     isPlaying = true
                     ensureAutoHide()
+                    reattachPendingSubtitle()
                 case .paused:
                     // 倍速刚改完的那一下，内核可能先报一次 .paused 再回 .playing。
                     // 那不是真的暂停，别让控制层弹出来、别把播放图标翻成暂停。
@@ -1325,6 +1334,7 @@ struct LNVideoView: View {
                     isPlaying = false
                     hideTask?.cancel()
                     withAnimation(.easeOut(duration: 0.15)) { controlsVisible = true }
+                    reattachPendingSubtitle()
                 case .idle:
                     isPlaying = false
                 case .seeking:
@@ -1366,6 +1376,12 @@ struct LNVideoView: View {
                 }
             }
             engine = created
+            // 引擎重建时把已选字幕带过去：流式失败回退整文件下载会新建引擎，
+            // 旧的挂载随旧引擎一起消失（表现为「刚退出再进来字幕就没了」）
+            if let subtitle = selectedSubtitle {
+                created.attachExternalSubtitle(url: subtitle)
+                pendingSubtitleReattach = subtitle
+            }
             // 章节里的内嵌卡片**不能**自动播（Aether 的 LoadOptions.autoplay 默认是 true，
             // 早先没设这个开关，所以一进章节就自己出声了）；电影 / 直播那条路径才自动开播。
             created.load(url: targetURL, headers: targetHeaders,
@@ -1445,6 +1461,11 @@ struct LNVideoView: View {
         rate = 1.0
         rateChangeAt = nil
         wasPlayingBeforeBackground = false
+        // 字幕发现是一次性的：不清掉的话，同一视图换视频后 guard 会把重新发现拦掉
+        subtitleFiles = []
+        selectedSubtitle = nil
+        subtitleScanNote = nil
+        pendingSubtitleReattach = nil
 
         // 让出音频会话：不这么做，App 进后台时系统仍认为有音频在播，
         // 配合后台音频权限就会一直出声。
@@ -1473,39 +1494,151 @@ struct LNVideoView: View {
     /// 静态字幕扩展名（ass / srt / ssa / vtt）
     private static let subtitleExtensions: Set<String> = ["srt", "ass", "ssa", "vtt"]
 
+    /// 字幕子目录的常见命名（发布组的 Subs/、中文「字幕」）
+    private static let subtitleFolderNames: Set<String> = ["subs", "sub", "subtitles", "subtitle", "字幕"]
+
+    /// 分隔符白名单：`movie.srt` / `movie.zh.srt` / `movie[简].ass` / `movie (2019).srt`
+    private static func isSubtitleSeparator(_ ch: Character) -> Bool {
+        ch == "." || ch == "_" || ch == "-" || ch == " " || ch == "[" || ch == "("
+    }
+
+    /// 字幕名与视频名的相关度（越小越相关），nil 表示完全无关。
+    ///
+    /// **两个方向都认**，这是之前「识别不到字幕」的主因：
+    /// - 字幕比视频名长：`movie.srt` / `movie.zh-CN.ass` 配 `movie.mkv` → 前缀是视频名
+    /// - 字幕比视频名短：`movie.2020.srt` 配 `movie.2020.1080p.BluRay.mkv` → 视频名前缀是它
+    /// 只做向后匹配时，第二种（片子名带画质/编码后缀的非常常见）永远匹配不上。
+    /// 分隔符必须命中，避免 `1.srt` 误配 `12.mkv`。
+    private static func subtitleRank(_ subtitleBase: String, videoBase: String) -> Int? {
+        let a = subtitleBase.lowercased()
+        let v = videoBase.lowercased()
+        guard !a.isEmpty, !v.isEmpty else { return nil }
+        if a == v { return 0 }
+        if a.hasPrefix(v), a.count > v.count,
+           isSubtitleSeparator(a[a.index(a.startIndex, offsetBy: v.count)]) { return 1 }
+        if v.hasPrefix(a), v.count > a.count,
+           isSubtitleSeparator(v[v.index(v.startIndex, offsetBy: a.count)]) { return 2 }
+        return nil
+    }
+
+    /// 挂一条外挂字幕（唯一的挂载入口）。
+    ///
+    /// Aether 的 `selectSidecarSubtitle` 是「解码文件 → 立刻写 subtitleCues」。如果这发生在
+    /// `load()` 建立会话的过程中，随后的会话初始化有可能把这份 cue 覆盖掉，表现为
+    /// 「字幕列在面板里、画面上一句都不出」。所以挂完记一笔，等第一次 .playing / .paused
+    /// 再补挂一次（同一文件重复挂载是幂等的，不会闪）。
+    private func attachSubtitle(_ url: URL, on engine: LNAetherEngine?) {
+        selectedSubtitle = url
+        engine?.attachExternalSubtitle(url: url)
+        pendingSubtitleReattach = url
+        DiagnosticLog.shared.record(.info, category: "播放器",
+                                    message: "挂载外挂字幕 \(url.lastPathComponent)（\(url.isFileURL ? "本地" : "远端")）")
+    }
+
+    /// 第一次真正出画面时补挂一次早到的字幕，然后清标记。
+    private func reattachPendingSubtitle() {
+        guard let pending = pendingSubtitleReattach else { return }
+        pendingSubtitleReattach = nil
+        engine?.attachExternalSubtitle(url: pending)
+    }
+
     /// 挂载同目录外挂字幕。
     ///
     /// AetherEngine 的目录扫描同样只认本地 fileURL，NAS 是 http 流式播放，
-    /// 字幕文件永远发现不了。这里主动去视频同目录找同名文件
-    /// （movie.srt / movie.zh-CN.ass / movie_chi.srt），下载到本地后交给引擎。
-    private func loadSiblingSubtitles() async {
-        guard subtitleFiles.isEmpty else { return }
+    /// 字幕文件永远发现不了。这里主动去视频同目录找（movie.srt / movie.zh-CN.ass），
+    /// 下载到本地后交给引擎。
+    ///
+    /// 名字对不上时不放弃：同目录里其它字幕文件也列进面板让用户手选（排在同名之后），
+    /// 这样「字幕命名不规范」「整个季的字幕都放一起」这两种情况至少能选。
+    /// - Parameter force: 面板里空手而归时用户再点一次字幕按钮，强制重新扫一遍。
+    private func loadSiblingSubtitles(force: Bool = false) async {
+        guard subtitleFiles.isEmpty || force else { return }
         let dir = (item.path as NSString).deletingLastPathComponent
-        let videoBase = ((item.path as NSString).lastPathComponent as NSString).deletingPathExtension
-        guard !videoBase.isEmpty,
-              let nodes = try? await source.list(at: dir.isEmpty ? "/" : dir) else { return }
-        let matches = nodes.filter { node in
-            guard !node.isDirectory else { return false }
-            let ext = (node.name as NSString).pathExtension.lowercased()
-            guard Self.subtitleExtensions.contains(ext) else { return false }
-            let base = (node.name as NSString).deletingPathExtension
-            if base == videoBase { return true }
-            guard base.hasPrefix(videoBase),
-                  let next = base.dropFirst(videoBase.count).first else { return false }
-            return next == "." || next == "_" || next == "-" || next == " "
+        let videoStem = ((item.path as NSString).lastPathComponent as NSString).deletingPathExtension
+        guard !videoStem.isEmpty else { return }
+        let directory = dir.isEmpty ? "/" : dir
+        let nodes: [LNNode]
+        do {
+            // listFresh：索引里可能还留着「加字幕之前」的快照，用 list 会一直看不到新文件
+            nodes = try await source.listFresh(at: directory)
+        } catch {
+            subtitleScanNote = "读取目录失败：\(error.localizedDescription)"
+            DiagnosticLog.shared.record(.warning, category: "播放器",
+                                        message: "字幕目录读取失败：\(directory)（\(error.localizedDescription)）")
+            return
         }
-        guard !matches.isEmpty else { return }
-        var locals: [URL] = []
-        for node in matches {
-            if let local = try? await source.localURL(for: node.path) {
-                locals.append(local)
+        subtitleScanNote = nil
+        var pool = nodes.filter { node in
+            !node.isDirectory &&
+            Self.subtitleExtensions.contains((node.name as NSString).pathExtension.lowercased())
+        }
+        // 找不到相关的就先翻一次字幕子目录：发布组常见「Movie.mkv + Subs/Movie.srt」的排法
+        func relatedCount(_ list: [LNNode]) -> Int {
+            list.reduce(0) { acc, node in
+                let base = (node.name as NSString).deletingPathExtension
+                return acc + ((Self.subtitleRank(base, videoBase: videoStem) ?? 3) < 3 ? 1 : 0)
             }
         }
-        guard !locals.isEmpty else { return }
+        if relatedCount(pool) == 0 {
+            for folder in nodes where folder.isDirectory {
+                guard Self.subtitleFolderNames.contains(folder.name.lowercased()) else { continue }
+                let sub = (directory == "/" ? "" : directory) + "/" + folder.name
+                guard let extra = try? await source.listFresh(at: sub) else { continue }
+                let inner = extra.filter { !$0.isDirectory &&
+                    Self.subtitleExtensions.contains(($0.name as NSString).pathExtension.lowercased()) }
+                for node in inner {
+                    guard !pool.contains(where: { $0.path == node.path }) else { continue }
+                    pool.append(node)
+                }
+            }
+        }
+        guard !pool.isEmpty else {
+            subtitleFiles = []
+            subtitleScanNote = "同目录没有 .srt / .ass / .vtt 文件"
+            // 留一条现场记录：视频名 + 目录里的实际文件名，用户导出日志就能看出是命名还是目录不对
+            let listing = nodes.map(\.name).prefix(12).joined(separator: " | ")
+            DiagnosticLog.shared.record(.info, category: "播放器",
+                                        message: "字幕扫描 \(directory)：无候选（视频 \(videoStem)），目录项 \(listing)")
+            return
+        }
+        // 0 同名 → 1 字幕名更长 → 2 字幕名更短 → 3 同目录其它字幕（只给手选，不自动挂）
+        let ranked: [(rank: Int, node: LNNode)] = pool.compactMap { node in
+            let base = (node.name as NSString).deletingPathExtension
+            let rank = Self.subtitleRank(base, videoBase: videoStem) ?? 3
+            return (rank, node)
+        }.sorted { lhs, rhs in
+            if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+            return lhs.node.name.localizedStandardCompare(rhs.node.name) == .orderedAscending
+        }
+        // 兜底列表可能很长（一季几十条），截断到 12 条再下载，避免一次拉一堆字幕
+        let picked = Array(ranked.prefix(12))
+        var locals: [URL] = []
+        var autoPick: URL?
+        var firstError: String?
+        for entry in picked {
+            do {
+                let local = try await source.localURL(for: entry.node.path)
+                locals.append(local)
+                if autoPick == nil, entry.rank < 3 { autoPick = local }
+            } catch {
+                if firstError == nil { firstError = error.localizedDescription }
+            }
+        }
+        guard !locals.isEmpty else {
+            subtitleFiles = []
+            let reason = firstError ?? "未知错误"
+            subtitleScanNote = "找到 \(pool.count) 个字幕，但读取失败：\(reason)"
+            DiagnosticLog.shared.record(.warning, category: "播放器",
+                                        message: "字幕下载失败 \(directory)：\(reason)")
+            return
+        }
         subtitleFiles = locals
-        if let first = locals.first {
-            selectedSubtitle = first
-            engine?.attachExternalSubtitle(url: first)
+        subtitleScanNote = nil
+        DiagnosticLog.shared.record(.info, category: "播放器",
+                                    message: "字幕扫描 \(directory)：候选 \(pool.count) 个，可用 \(locals.count) 个，自动挂载 \(autoPick?.lastPathComponent ?? "无（需手选）")")
+        // 只有名字确实相关才自动挂；兜底列表交给用户手选，别自作主张挂错集
+        if let pick = autoPick {
+            attachSubtitle(pick, on: engine)
         }
     }
 
