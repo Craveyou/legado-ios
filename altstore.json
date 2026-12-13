@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.79",
+          "buildVersion": "166",
+          "date": "2026-12-13",
+          "localizedDescription": "b166：NAS 链路。① WebDAV 列目录/下载/删除与播放同一口径 —— 内网 445 通就打内网 IP，不再绕「域名 → 公网 → 反代」，反代挂了在家也能正常浏览；② 探测分内网/外网两轮，报错会写明是哪条链路（内网 192.168.111.6 … / 外网 dav.emoi.eu.cc …）；③ 502/503/504 不再只给错误码，直接说明「反向代理在线但上游 WebDAV 没在运行」，并注明这类现象与端口映射无关；④ 探测记录最多 8 条，长报错不再铺满两屏；⑤ 只配内网 IP、没填域名时 WebDAV 也能用。注意：刚给 NAS 换过证书的话，请重新保存一次 NAS 连接（证书指纹按 host 记，换证会被判不一致）。请验：进 NAS 书库能否秒出目录、播放是否仍正常；再到飞牛里把 WebDAV 关掉，看报错是否直接说「服务没运行」。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b166/Legado-xiaohuanxiong-ios26-b166-unsigned.ipa",
+          "size": 19804357,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.78",
           "buildVersion": "165",
           "date": "2026-12-13",
