@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.78",
+          "buildVersion": "165",
+          "date": "2026-12-13",
+          "localizedDescription": "b165：目录定位。① 全部目录（书架 → 书详情 → 查看全部目录）打开就滚到上次读到的那一章，工具栏新增「定位」按钮可随时跳回，切正序/倒序也会重新定位；② 阅读中打开的目录同样自动定位到「正在阅读」那一章；③ 书详情页的目录卡片不再固定显示第 1–8 章，改为显示上次读到那章附近 8 章（前 2 后 5），前面还有章节时顶部显示「前面还有 N 章」，点它直达全部目录；④ 当前章用主题色标出并注明「上次读到」。请验：打开一本读到中段的书 → 点「查看全部目录」是否直接停在当前章；阅读中点目录是否同样定位；关掉重建 App 后再看是否还记得。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b165/Legado-xiaohuanxiong-ios26-b165-unsigned.ipa",
+          "size": 19799360,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.77",
           "buildVersion": "164",
           "date": "2026-12-11",
