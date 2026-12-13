@@ -70,7 +70,11 @@ struct LocalBookDetailView: View {
         return HStack(spacing: 12) {
             Text(String(format: "%02d", chapter.index + 1))
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(isCurrent ? ReadingTheme.accent : .tertiary)
+                // 三元两边必须是同一种类型：`.tertiary` 是分层样式、没有 `Color` 对应成员，
+                // 会和左边的 `Color` 撞类型，所以两边都包一层 `AnyShapeStyle`。
+                .foregroundStyle(isCurrent
+                                 ? AnyShapeStyle(ReadingTheme.accent)
+                                 : AnyShapeStyle(HierarchicalShapeStyle.tertiary))
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(chapter.title)
