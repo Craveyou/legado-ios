@@ -92,9 +92,13 @@ enum NASDiagnostics {
         if let feiniu = error as? FeiniuError {
             switch feiniu {
             case .http(let code):
-                return code == 400 || code == 405
-                    ? "HTTP \(code)（该端口不是 WebDAV 服务）"
-                    : feiniu.errorDescription ?? "HTTP \(code)"
+                // 探测汇总里每个端点一行，5xx 用短写法 + 统一结论（由 probe 追加），
+                // 否则 5 个端点 × 2 个 host 全是长句，弹窗能铺满两屏。
+                switch code {
+                case 400, 405: return "HTTP \(code)（该端口不是 WebDAV 服务）"
+                case 502, 503, 504: return "HTTP \(code)（反代在线、上游 WebDAV 未运行）"
+                default: return feiniu.errorDescription ?? "HTTP \(code)"
+                }
             case .webdav(let detail):
                 return detail
             default:
@@ -150,14 +154,22 @@ enum FeiniuError: LocalizedError {
             case 401: "账号或密码错误，或该账号没有 WebDAV 权限（飞牛需使用独立 WebDAV 账号）"
             case 403: "账号没有该目录的访问权限"
             case 404: "路径不存在，请检查初始路径（飞牛根目录一般填 /）"
+            // 5xx 全是「反代活着、上游没起」，别让用户再去查端口映射
+            case 502: "服务器返回 502（反向代理在线，但它连不上 NAS 上的 WebDAV：服务没启动或刚重启失败）"
+            case 503: "服务器返回 503（NAS 上的 WebDAV 暂时不可用：正在启动或已停用）"
+            case 504: "服务器返回 504（反向代理等上游超时：NAS 上的 WebDAV 无响应）"
+            case 507: "服务器存储空间不足"
             default: "服务器返回 HTTP \(code)"
             }
         case .nonHTTP: "服务器返回的不是 HTTP 响应"
         case .invalidXML: "WebDAV 返回的目录数据无法解析"
         case .smb(let detail): "SMB 连接失败：\(detail)"
-        case .webdav(let detail): "外网 WebDAV 连不上：\(detail)"
+        case .webdav(let detail): "WebDAV 连不上：\(detail)"
         case .noLink(let smbHost, let smbError, let webdavHost, let webdavError):
-            "两条链路都不可用。内网 SMB（\(smbHost)）：\(smbError)；外网 WebDAV（\(webdavHost)）：\(webdavError)。请检查：① 飞牛「文件服务」里 SMB / WebDAV 是否已启用；② 路由器是否把外部 5005、5006 映射到 NAS；③ 域名若同时有 IPv6 记录而 IPv6 不通，蜂窝网络会先试 IPv6 导致超时。"
+            """
+            两条链路都不可用。内网 SMB（\(smbHost)）：\(smbError)；WebDAV（\(webdavHost)）：\(webdavError)。
+            按顺序排查：① NAS 的「文件服务 → WebDAV」是否已启用且正在运行 —— 报 502 / 503 或「连接被拒绝」都是服务没起，跟端口映射无关，改完证书后最常见（证书与私钥不匹配会让服务起不来，切回 fnOS / 系统自动再重启）；② 路由器是否把 5005、5006 映射到 NAS；③ 域名若同时有 IPv6 记录而 IPv6 不通，蜂窝网络会先试 IPv6 导致超时。
+            """
         }
     }
 }
@@ -454,7 +466,8 @@ final class StreamStyleCache: @unchecked Sendable {
 enum FeiniuWebDAV {
     /// 候选端点：用户配置的排第一，再补飞牛常见的 5005/5006/443。
     /// 很多失败不是账号问题，而是公网只映射了其中一个端口。
-    static func candidates(for connection: FeiniuConnection) -> [FeiniuWebDAVEndpoint] {
+    /// - Parameter host: 端点记忆按 host 分键，内网 IP 与外网域名各自命中各自的端点。
+    static func candidates(for connection: FeiniuConnection, host: String? = nil) -> [FeiniuWebDAVEndpoint] {
         var list = [FeiniuWebDAVEndpoint(scheme: connection.webdavScheme,
                                          port: connection.webdavPort)]
         let common = [
@@ -466,7 +479,7 @@ enum FeiniuWebDAV {
         ]
         for item in common where !list.contains(item) { list.append(item) }
         // 上次命中的端点排最前，避免每次进来都从错端口试起
-        if let stored = FeiniuEndpointStore.endpoint(for: connection),
+        if let stored = FeiniuEndpointStore.endpoint(for: connection, host: host),
            let index = list.firstIndex(of: stored) {
             list.remove(at: index)
             list.insert(stored, at: 0)
@@ -477,32 +490,67 @@ enum FeiniuWebDAV {
     /// 逐个候选端点试 PROPFIND；成功即记住该端点。
     /// 全部失败时把每个端点的失败原因（含错误码与服务器证书 CN）汇总抛出，
     /// 这样截图就能分辨是「端口没开」「证书被换（被抓包/门户认证）」还是「账号不对」。
+    /// 内网可达（445 握手成功）时先验内网 IP：与播放/下载用同一个 host，
+    /// 「在家也绕公网」和「内网 WebDAV 掉了」都会直接出现在报错里。
     static func probe(_ connection: FeiniuConnection, timeout: TimeInterval = 12) async throws {
+        let lanReachable = await NASNetwork.canReachSMB(host: connection.smbHost, port: connection.smbPort)
+        let lanHost = FeiniuNASService.webdavHost(for: connection, smbReachable: lanReachable)
+        var rounds: [(host: String?, label: String)] = []
+        if let lanHost, lanHost != connection.webdavHost {
+            rounds.append((lanHost, "内网 \(lanHost)"))
+        }
+        if !connection.webdavHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            rounds.append((nil, "外网 \(connection.webdavHost)"))
+        }
+        guard !rounds.isEmpty else { throw FeiniuError.invalidAddress }
+
         var notes: [String] = []
         var isFirst = true
-        for endpoint in candidates(for: connection) {
-            // 用户配置的那个给足超时，其余快速试错
-            let budget = isFirst ? timeout : 5
-            isFirst = false
-            FeiniuTrustDelegate.resetNote()
-            do {
-                let hit = try await verify(connection, endpoint: endpoint, timeout: budget)
-                FeiniuEndpointStore.store(hit, for: connection)
-                return
-            } catch {
-                var note = "\(endpoint.label) \(NASDiagnostics.short(error))"
-                if let cert = FeiniuTrustDelegate.lastCertificateNote() {
-                    note += "［证书 \(cert)］"
+        for round in rounds {
+            for endpoint in candidates(for: connection, host: round.host) {
+                // 内网同网段的拒绝是毫秒级：卡满超时说明防火墙在丢包，不值得为它拖慢外网那一轮；
+                // 外网首个端点按用户配置的超时，其余 4s 快速试错。
+                let budget: TimeInterval
+                if round.host != nil {
+                    budget = isFirst ? min(timeout, 5) : 2.5
+                } else {
+                    budget = isFirst ? timeout : 4
                 }
-                notes.append(note)
+                isFirst = false
+                FeiniuTrustDelegate.resetNote()
+                do {
+                    let hit = try await verify(connection, endpoint: endpoint, timeout: budget, host: round.host)
+                    FeiniuEndpointStore.store(hit, for: connection, host: round.host)
+                    return
+                } catch {
+                    var note = "\(round.label) \(endpoint.label) \(NASDiagnostics.short(error))"
+                    if let cert = FeiniuTrustDelegate.lastCertificateNote() {
+                        note += "［证书 \(cert)］"
+                    }
+                    notes.append(note)
+                }
+            }
+            // 这一轮全灭：清掉该 host 的端点记忆，下次从配置重新试
+            FeiniuEndpointStore.clear(for: connection, host: round.host)
+        }
+
+        // 端点数量可能到 10+（2 个 host × 5~6 个候选），全列会把弹窗撑爆：留前 8 条足够定位
+        if notes.count > 8 {
+            let omitted = notes.count - 8
+            notes = Array(notes.prefix(8))
+            notes.append("其余 \(omitted) 个端点同样失败")
+        }
+        var summary = notes.joined(separator: "；")
+        let host = connection.webdavHost.isEmpty ? (lanHost ?? "") : connection.webdavHost
+        if !host.isEmpty {
+            let ips = await Task.detached(priority: .userInitiated) { NASDNSLookup.addresses(of: host) }.value
+            if !ips.isEmpty {
+                summary += "（本机解析 \(host) → \(ips.joined(separator: ", "))）"
             }
         }
-        FeiniuEndpointStore.clear(for: connection)
-        var summary = notes.joined(separator: "；")
-        let host = connection.webdavHost
-        let ips = await Task.detached(priority: .userInitiated) { NASDNSLookup.addresses(of: host) }.value
-        if !ips.isEmpty {
-            summary += "（本机解析 \(host) → \(ips.joined(separator: ", "))）"
+        if notes.contains(where: { $0.contains("HTTP 502") || $0.contains("HTTP 503")
+            || $0.contains("HTTP 504") || $0.contains("连接被拒绝") }) {
+            summary += "\n→ 这一组现象（502/503/504 或连接被拒绝）都表示 NAS 上的 WebDAV 服务没在运行，与端口映射无关。"
         }
         throw FeiniuError.webdav(summary)
     }
@@ -512,13 +560,14 @@ enum FeiniuWebDAV {
     /// 返回实际生效的端点（可能是升级后的 https）。
     private static func verify(_ connection: FeiniuConnection,
                                endpoint: FeiniuWebDAVEndpoint,
-                               timeout: TimeInterval) async throws -> FeiniuWebDAVEndpoint {
+                               timeout: TimeInterval,
+                               host: String? = nil) async throws -> FeiniuWebDAVEndpoint {
         let (_, response) = try await request(connection, method: "PROPFIND", path: connection.webdavRootPath,
-                                              depth: "0", timeout: timeout, endpoint: endpoint)
+                                              depth: "0", timeout: timeout, endpoint: endpoint, host: host)
         if endpoint.scheme == "http", (300...399).contains(response.statusCode) {
             let upgraded = FeiniuWebDAVEndpoint(scheme: "https", port: endpoint.port)
             let (_, again) = try await request(connection, method: "PROPFIND", path: connection.webdavRootPath,
-                                               depth: "0", timeout: timeout, endpoint: upgraded)
+                                               depth: "0", timeout: timeout, endpoint: upgraded, host: host)
             guard again.statusCode == 200 || again.statusCode == 207 else {
                 throw FeiniuError.http(again.statusCode)
             }
@@ -530,11 +579,11 @@ enum FeiniuWebDAV {
         return endpoint
     }
 
-    static func list(_ connection: FeiniuConnection, path: String) async throws -> [NASEntry] {
+    static func list(_ connection: FeiniuConnection, path: String, host: String? = nil) async throws -> [NASEntry] {
         // path 是「共享根相对路径」，与 SMB 完全同义。WebDAV 可能把同一棵树挂在 /nas 之类前缀下，
         // 这里做双向映射：请求时加前缀，返回时剥掉，上层拿到的 NASEntry.path 与链路无关。
         let requestPath = connection.webdavPath(for: path)
-        let (data, response) = try await request(connection, method: "PROPFIND", path: requestPath, depth: "1")
+        let (data, response) = try await request(connection, method: "PROPFIND", path: requestPath, depth: "1", host: host)
         guard response.statusCode == 200 || response.statusCode == 207 else {
             throw FeiniuError.http(response.statusCode)
         }
@@ -558,7 +607,7 @@ enum FeiniuWebDAV {
     /// 中断（网络断/切后台/超时）时续传数据落盘到 feiniu-part 目录；
     /// 再次调同一文件自动续传，不再从头拉整片 9GB。SMB 下载不做续传
     ///（AMSMB2 不支持，内网带宽下中断重下代价小）。
-    static func download(_ connection: FeiniuConnection, entry: NASEntry) async throws -> URL {
+    static func download(_ connection: FeiniuConnection, entry: NASEntry, host: String? = nil) async throws -> URL {
         let manager = FileManager.default
         let folder = manager.temporaryDirectory
             .appendingPathComponent("feiniu-part-\(connection.id.uuidString)", isDirectory: true)
@@ -578,9 +627,11 @@ enum FeiniuWebDAV {
         let task: URLSessionDownloadTask
         if FileManager.default.fileExists(atPath: resumeFile.path),
            let resumeData = try? Data(contentsOf: resumeFile) {
+            // 续传数据里钉的是上一次的 URL：切了 host（内网↔外网）后用旧 URL 续传会失败，
+            // 失败后 delegate 会从头重下，不会把坏数据当成功。
             task = session.downloadTask(withResumeData: resumeData)   // 有断点：续拉
         } else {
-            task = session.downloadTask(with: try makeRequest(connection, method: "GET", path: connection.webdavPath(for: entry.path)))
+            task = session.downloadTask(with: try makeRequest(connection, method: "GET", path: connection.webdavPath(for: entry.path), host: host))
         }
         return try await withCheckedThrowingContinuation { continuation in
             delegate.begin(task: task, resumeFile: resumeFile, target: target, continuation: continuation)
@@ -733,8 +784,8 @@ enum FeiniuWebDAV {
     private static let streamStyleCache = StreamStyleCache()
 
     /// WebDAV DELETE：删文件；删目录时带 Depth: infinity，服务端递归删除
-    static func remove(_ connection: FeiniuConnection, path: String, isDirectory: Bool) async throws {
-        var urlRequest = try makeRequest(connection, method: "DELETE", path: connection.webdavPath(for: path))
+    static func remove(_ connection: FeiniuConnection, path: String, isDirectory: Bool, host: String? = nil) async throws {
+        var urlRequest = try makeRequest(connection, method: "DELETE", path: connection.webdavPath(for: path), host: host)
         if isDirectory { urlRequest.setValue("infinity", forHTTPHeaderField: "Depth") }
         let session = makeSession()
         let (_, response) = try await session.data(for: urlRequest)
@@ -744,8 +795,8 @@ enum FeiniuWebDAV {
         FeiniuNASService.invalidateListCache(prefix: connection.id.uuidString)
     }
 
-    private static func request(_ connection: FeiniuConnection, method: String, path: String, depth: String?, timeout: TimeInterval = 25, endpoint: FeiniuWebDAVEndpoint? = nil) async throws -> (Data, HTTPURLResponse) {
-        var urlRequest = try makeRequest(connection, method: method, path: path, timeout: timeout, endpoint: endpoint)
+    private static func request(_ connection: FeiniuConnection, method: String, path: String, depth: String?, timeout: TimeInterval = 25, endpoint: FeiniuWebDAVEndpoint? = nil, host: String? = nil) async throws -> (Data, HTTPURLResponse) {
+        var urlRequest = try makeRequest(connection, method: method, path: path, timeout: timeout, endpoint: endpoint, host: host)
         if let depth { urlRequest.setValue(depth, forHTTPHeaderField: "Depth") }
         if method == "PROPFIND" { urlRequest.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type") }
         let session = makeSession()
@@ -756,12 +807,13 @@ enum FeiniuWebDAV {
 
     /// - Parameter host: 可选覆盖 host。默认 `connection.webdavHost`（外网域名）；
     ///   内网可达时由调用方传 `smbHost`，把请求钉在局域网，省掉
-    ///   "域名 → 公网 → NAT 回环"的一整圈。当前只加了参数、未启用（启用见 P4）。
+    ///   "域名 → 公网 → NAT 回环"的一整圈。启用点：probe / list / download / remove / 播放。
     private static func makeRequest(_ connection: FeiniuConnection, method: String, path: String,
                                     timeout: TimeInterval = 25,
                                     endpoint: FeiniuWebDAVEndpoint? = nil,
                                     host: String? = nil) throws -> URLRequest {
-        guard !connection.webdavHost.isEmpty else { throw FeiniuError.invalidAddress }
+        // 只配了内网 IP（没填域名）也要能走：只要 host 覆盖存在就放行
+        guard !connection.webdavHost.isEmpty || !(host ?? "").isEmpty else { throw FeiniuError.invalidAddress }
         // 优先用探测命中的端点（可能是 5006 或 443），否则回到用户配置。
         // 端点记忆按 host 分键（P4-B②）：内网 IP 与外网域名各查各的。
         let resolved = endpoint
@@ -1072,11 +1124,12 @@ enum FeiniuNASService {
     /// 当前网络下这条链路是否"可用到值得尝试"。
     /// smbReachable 来自 canReachSMB 的真实 TCP 探测（445 握手成功），不是"是否连着 WiFi"。
     /// - WiFi 但不在 NAS 内网（外面 WiFi）：445 不通 → 排除 SMB，直接走 WebDAV，不卡死。
-    /// - 在内网：445 通 → SMB 可用。
+    /// - 在内网：445 通 → SMB 可用；WebDAV 即便没填域名，也能用内网 IP 跑。
     private static func isViable(_ proto: NASProtocol, _ connection: FeiniuConnection, smbReachable: Bool) -> Bool {
-        let configured = proto == .smb
-            ? !connection.smbHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            : !connection.webdavHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let smbConfigured = !connection.smbHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let webdavConfigured = !connection.webdavHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (smbReachable && smbConfigured)   // 只配了内网 IP：WebDAV 走 IP
+        let configured = proto == .smb ? smbConfigured : webdavConfigured
         if !configured { return false }
         if proto == .smb && !smbReachable { return false }
         return true
@@ -1096,7 +1149,7 @@ enum FeiniuNASService {
             guard isViable(proto, connection, smbReachable: smbReachable) else {
                 failures[proto] = proto == .smb
                     ? (connection.smbHost.isEmpty ? "未配置内网 IP" : "当前网络无法连接内网 445，已跳过 SMB")
-                    : "未配置外网域名"
+                    : "未配置外网域名（当前网络也连不到内网 445）"
                 continue
             }
             do {
@@ -1113,7 +1166,10 @@ enum FeiniuNASService {
         throw FeiniuError.noLink(
             smbHost: connection.smbHost.isEmpty ? "未配置" : connection.smbHost,
             smbError: failures[.smb] ?? "未测试",
-            webdavHost: connection.webdavHost.isEmpty ? "未配置" : connection.webdavHost,
+            webdavHost: connection.webdavHost.isEmpty
+                ? (smbReachable && !connection.smbHost.isEmpty
+                    ? "内网 \(connection.smbHost)（未配公网域名）" : "未配置")
+                : connection.webdavHost,
             webdavError: failures[.webdav] ?? "未测试"
         )
     }
@@ -1153,18 +1209,21 @@ enum FeiniuNASService {
         }
 
         let smbReachable = await NASNetwork.canReachSMB(host: connection.smbHost, port: connection.smbPort)
+        // 445 通（人在内网）时 WebDAV 也走内网 IP：不绕公网域名 + 反代，
+        // 反代挂了也不影响家里浏览（与 streamingVideo 同一口径）。
+        let lanHost = webdavHost(for: connection, smbReachable: smbReachable)
         let expected: NASProtocol = smbReachable ? .smb : .webdav
         let entries: [NASEntry]
         if let proto = cached(connection), proto == expected, isViable(proto, connection, smbReachable: smbReachable) {
-            do { entries = try await fetch(connection, proto: proto, path: path) }
+            do { entries = try await fetch(connection, proto: proto, path: path, webdavHost: lanHost) }
             catch {
                 let refreshed = try await resolve(connection)
                 if refreshed == proto { throw error }
-                entries = try await fetch(connection, proto: refreshed, path: path)
+                entries = try await fetch(connection, proto: refreshed, path: path, webdavHost: lanHost)
             }
         } else {
             let proto = try await resolve(connection)
-            entries = try await fetch(connection, proto: proto, path: path)
+            entries = try await fetch(connection, proto: proto, path: path, webdavHost: lanHost)
         }
         // 统一按名称自然排序（数字序号 2 排在 10 前），目录在前。
         // 放在数据源层：LNNASSource 四类书库等所有调用点都受益。
@@ -1187,7 +1246,8 @@ enum FeiniuNASService {
                 // SMB 删除失败则尝试 WebDAV（某些共享只读）
             }
         }
-        try await FeiniuWebDAV.remove(connection, path: path, isDirectory: isDirectory)
+        try await FeiniuWebDAV.remove(connection, path: path, isDirectory: isDirectory,
+                                      host: webdavHost(for: connection, smbReachable: smbReachable))
     }
 
     /// 视频/音频流式播放入口：只要 WebDAV 配置存在就返回远端 URL + 认证头
@@ -1231,17 +1291,21 @@ enum FeiniuNASService {
         let url: URL
         switch proto {
         case .smb: url = try await FeiniuSMB.download(connection, entry: entry)
-        case .webdav: url = try await FeiniuWebDAV.download(connection, entry: entry)
+        case .webdav:
+            url = try await FeiniuWebDAV.download(connection, entry: entry,
+                                                  host: webdavHost(for: connection, smbReachable: smbReachable))
         }
         // 登记进 manifest 并触发 15GB LRU 清理
         FeiniuDownloadCache.shared.record(key: cacheKey, url: url)
         return url
     }
 
-    private static func fetch(_ connection: FeiniuConnection, proto: NASProtocol, path: String) async throws -> [NASEntry] {
+    /// - Parameter webdavHost: 内网可达时传 `smbHost`，WebDAV 请求也钉在局域网（与播放同一口径）
+    private static func fetch(_ connection: FeiniuConnection, proto: NASProtocol, path: String,
+                              webdavHost: String? = nil) async throws -> [NASEntry] {
         switch proto {
         case .smb: return try await FeiniuSMB.list(connection, path: path)
-        case .webdav: return try await FeiniuWebDAV.list(connection, path: path)
+        case .webdav: return try await FeiniuWebDAV.list(connection, path: path, host: webdavHost)
         }
     }
 
