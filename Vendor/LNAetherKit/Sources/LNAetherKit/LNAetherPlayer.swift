@@ -32,6 +32,25 @@ public enum LNAetherPlayerState: Equatable, Sendable {
     case failed(String)
 }
 
+/// 随 load 一起声明的外挂字幕文件。
+///
+/// **必须在 load 时声明**：Aether 只会把 `LoadOptions.externalSubtitles` 里的 sidecar
+/// 编进 HLS 的 WebVTT rendition（`prepareNativeSubtitles`），由 AVKit 原生画出字幕；
+/// 装载之后再 `addExternalSubtitleTrack` / `selectSidecarSubtitle` 只喂引擎自己的
+/// overlay，而原生（AVPlayer）播放路径没有任何人画那层 overlay —— 这正是
+/// 「面板里能看到、选中了画面上一个字都没有」的根因。
+public struct LNAetherSidecar: Sendable, Equatable {
+    public var url: URL
+    public var name: String?
+    public var language: String?
+
+    public init(url: URL, name: String? = nil, language: String? = nil) {
+        self.url = url
+        self.name = name
+        self.language = language
+    }
+}
+
 /// 轨道信息。
 public struct LNAetherTrack: Identifiable, Equatable, Sendable {
     public let id: Int
@@ -166,11 +185,24 @@ public final class LNAetherPlayer {
     /// （`PlayerState.swift`：`public var autoplay: Bool = true`），走的是
     /// `loadPerformsAutostart` 那条路 —— 装载完成就直接 `host.play()` + `state = .playing`。
     /// 早先这里没设，注释写着「不自动 play」，实际上章节里的视频一进页面就自己播了。
-    public func load(url: URL, headers: [String: String], startAt: Double = 0, autoplay: Bool = false) {
+    public func load(url: URL, headers: [String: String], startAt: Double = 0, autoplay: Bool = false,
+                     sidecars: [LNAetherSidecar] = [], defaultSidecarIndex: Int? = nil) {
         var options = LoadOptions()
         options.httpHeaders = headers
         // false = 诚实的暂停挂载：不自动起播，装载完停在 .paused，等宿主点播放
         options.autoplay = autoplay
+        if !sidecars.isEmpty {
+            // 声明进 LoadOptions 才会生成 /subs_N_M.vtt 的 rendition（AVKit 原生渲染）。
+            // 只声明不 prepare，sidecar 仍然只能在 overlay 路径（PiP / 软件解码）里出现。
+            options.prepareNativeSubtitles = true
+            options.externalSubtitles = sidecars.map {
+                ExternalSubtitleTrack(url: $0.url, name: $0.name, language: $0.language)
+            }
+            // 声明顺序即 id：externalSubtitleTrackIDBase + 数组下标
+            if let index = defaultSidecarIndex, sidecars.indices.contains(index) {
+                options.initialSubtitleTrackID = AetherEngine.externalSubtitleTrackIDBase + index
+            }
+        }
         let start: Double? = startAt > 1 ? startAt : nil
         Task { @MainActor in
             do {
@@ -214,6 +246,19 @@ public final class LNAetherPlayer {
 
     public func attachExternalSubtitle(url: URL, headers: [String: String]? = nil) {
         engine.selectSidecarSubtitle(url: url, httpHeaders: headers)
+    }
+
+    /// 选中「随 load 声明过」的第 index 条外挂字幕。
+    ///
+    /// 这条走的是声明的 rendition（`selectSubtitleTrack`），所以能真的画出来；
+    /// 返回 false 说明该下标没被声明（例如装载后才扫到的字幕），调用方应回退到
+    /// `attachExternalSubtitle`（overlay，只在 PiP / 软件路径可见）。
+    @discardableResult
+    public func selectSidecar(index: Int) -> Bool {
+        let id = AetherEngine.externalSubtitleTrackIDBase + index
+        guard engine.subtitleTracks.contains(where: { $0.id == id }) else { return false }
+        engine.selectSubtitleTrack(index: id)
+        return true
     }
 
     public func stop() {

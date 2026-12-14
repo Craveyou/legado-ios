@@ -4,6 +4,18 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.81（2026-12-14）· build 168
+
+**修：字幕能列出、选中后画面不出字（真根因）**
+
+- **字幕必须随 `load()` 一起声明**：这是关键。内核只会把 `LoadOptions.externalSubtitles` 里的 sidecar 编成 HLS 的 `/subs_N_M.vtt` rendition，交给 AVKit 原生渲染；装载之后再调 `addExternalSubtitleTrack` / `selectSidecarSubtitle`，源码注释写明是 **Overlay-only（无原生 WebVTT rendition、不进画中画）**，而原生 AVPlayer 路径上没有任何视图去画那层 overlay —— 所以 b167 里「面板能看到字幕、选中了画面一句没有」是必然而非偶然。
+- 封装层 `LNAetherPlayer.load(...)` 增加 `sidecars` / `defaultSidecarIndex`：设 `prepareNativeSubtitles = true`、填 `externalSubtitles`、`initialSubtitleTrackID = externalSubtitleTrackIDBase + 下标`，默认那条自动选中并由系统渲染。
+- 新增 `selectSidecar(index:)`：面板里选字幕改走 rendition 切轨（按注册 id 校验），只有「未被声明过」的才回退旧的 overlay 挂载，并记一条日志便于判断。
+- **先扫字幕再起播**：`apply` → `startWithSubtitles`，扫描带硬预算（列目录 1.5s、每本下载 1.0s、最多声明 4 条），局域网基本无感；超时先起播，面板提示「读取目录超时：已先起播，再点一次字幕按钮可重试（会重新装载）」，重试成功会自动重新装载。
+- **不再把整季字幕堆一屏**：存在名字相关的字幕时（rank < 3），只下载 / 声明 / 列出这些；名字全对不上才用整目录列表兜底。
+- 扫描期间用户关掉播放或换了源，用 `guard url == targetURL` 拦住，不会留下没人停的引擎在后台出声。
+- 引擎重建（流式失败回退整文件下载）时，已选字幕随新引擎的 load 一并声明，不再依赖事后补挂。
+
 ## 0.2.80（2026-12-14）· build 167
 
 **修：外挂字幕识别不到 / 挂上不出字**

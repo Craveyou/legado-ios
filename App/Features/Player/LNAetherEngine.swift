@@ -70,8 +70,13 @@ final class LNAetherEngine: LNPlayerEngine {
         }
     }
 
-    func load(url: URL, headers: [String: String], startAt: TimeInterval, autoplay: Bool) {
-        player.load(url: url, headers: headers, startAt: startAt, autoplay: autoplay)
+    func load(url: URL, headers: [String: String], startAt: TimeInterval, autoplay: Bool,
+              sidecars: [URL], defaultSidecarIndex: Int?) {
+        let files = sidecars.map {
+            LNAetherSidecar(url: $0, name: $0.lastPathComponent)
+        }
+        player.load(url: url, headers: headers, startAt: startAt, autoplay: autoplay,
+                    sidecars: files, defaultSidecarIndex: defaultSidecarIndex)
     }
 
     /// 后台超过 grace 窗口后引擎会拆掉视频管线，回前台必须由宿主重建。
@@ -94,6 +99,11 @@ final class LNAetherEngine: LNPlayerEngine {
 
     func attachExternalSubtitle(url: URL) {
         player.attachExternalSubtitle(url: url)
+    }
+
+    /// 选中随 load 声明过的外挂字幕（true = 走 rendition，false = 没声明过，需回退 overlay）
+    func selectSidecar(index: Int) -> Bool {
+        player.selectSidecar(index: index)
     }
 
     func stop() { player.stop() }

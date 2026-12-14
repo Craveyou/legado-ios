@@ -56,7 +56,13 @@ protocol LNPlayerEngine: AnyObject {
     var subtitleTracks: [LNMediaTrack] { get }
 
     /// 装载媒体。`autoplay = false` 时装载完停在暂停态，等用户点播放。
-    func load(url: URL, headers: [String: String], startAt: TimeInterval, autoplay: Bool)
+    /// - Parameters:
+    ///   - sidecars: 随本次装载**一起声明**的外挂字幕（本地已下载好的文件）。
+    ///     只有声明进 load 的 sidecar 才能进内核的 VTT rendition（AVKit 原生画出字幕）；
+    ///     装载后再挂只喂宿主 overlay，原生播放路径不显示。
+    ///   - defaultSidecarIndex: 装载完默认选中的 sidecar 下标（对 `sidecars`）。
+    func load(url: URL, headers: [String: String], startAt: TimeInterval, autoplay: Bool,
+              sidecars: [URL], defaultSidecarIndex: Int?)
     func play()
     func pause()
     func seek(to time: TimeInterval, precise: Bool)
@@ -64,6 +70,9 @@ protocol LNPlayerEngine: AnyObject {
     func setVolume(_ volume: Float)
     func selectAudioTrack(id: Int)
     func selectSubtitleTrack(id: Int)
+    /// 运行期挂载（overlay 路径，原生播放不显示；仅作声明失败时的兜底）
     func attachExternalSubtitle(url: URL)
+    /// 选中装载时声明过的第 index 条外挂字幕（false = 未声明，需回退 attach）
+    func selectSidecar(index: Int) -> Bool
     func stop()
 }
