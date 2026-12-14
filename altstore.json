@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.81",
+          "buildVersion": "168",
+          "date": "2026-12-14",
+          "localizedDescription": "b168：字幕真根因修复 —— 字幕改为随 load 一起声明（sidecar 只有声明进 LoadOptions 才会编成 HLS 的 WebVTT rendition 由系统原生渲染；装载后再挂是 Overlay-only，原生播放路径没人画那层 overlay，所以之前面板能列出、选中却不出字）。同时：面板只列与片名相关的字幕，不再把整季堆一屏；先扫字幕再起播（目录 1.5s / 每条 1.0s 预算），超时先播、面板提示可重试；引擎重建时已选字幕自动跟随。请验：同名 srt 打开即出字；面板切换字幕应立即生效。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b168/Legado-xiaohuanxiong-ios26-b168-unsigned.ipa",
+          "size": 19823613,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.80",
           "buildVersion": "167",
           "date": "2026-12-14",
