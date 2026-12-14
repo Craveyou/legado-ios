@@ -20,6 +20,15 @@
       ],
       "versions": [
         {
+          "version": "0.2.82",
+          "buildVersion": "169",
+          "date": "2026-12-14",
+          "localizedDescription": "b169：字幕 rendition 已生成、菜单显示已选、画面仍不出字 —— 补上 Aether 的两条硬约束。① AVKit 只渲染 master 里 DEFAULT=YES 那条 native 字幕，程序化选中非默认会被当 mute-only 隐藏，现在 load 后与每次起播（节流、幂等）都显式选 nativeSubtitleDefaultOrdinal；② native 字幕 reader 默认惰性，AVKit 取到空 vtt 段后不会重取，现在 eagerNativeSubtitleReaders=true 在装载期就读完整条；③ 一次只声明一条字幕（只稳定渲染 ordinal 0），面板换字幕改为重新装载并保留播放位置。验：同名 srt 打开即出字，画面文字应随片同步；日志里可见「native 字幕：renditions=N default=0 已选中」。",
+          "downloadURL": "https://github.com/Craveyou/legado-ios/releases/download/b169/Legado-xiaohuanxiong-ios26-b169-unsigned.ipa",
+          "size": 19823200,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.2.81",
           "buildVersion": "168",
           "date": "2026-12-14",
