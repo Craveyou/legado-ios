@@ -56,6 +56,9 @@ final class LNAetherEngine: LNPlayerEngine {
         player.onTracks = { [weak self] in
             self?.onTracksChange?()
         }
+        player.onDiagnostic = { message in
+            DiagnosticLog.shared.record(.info, category: "播放器", message: message)
+        }
     }
 
     private static func map(_ state: LNAetherPlayerState) -> LNPlaybackState {

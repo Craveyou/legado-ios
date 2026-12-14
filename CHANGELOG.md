@@ -4,6 +4,18 @@
 
 > 版本号规则：自 0.2.1 起，版本号末位对应构建序号（0.2.1 → build 88、0.2.2 → build 89……），每次出包末位 +1，便于区分新包。
 
+## 0.2.82（2026-12-14）· build 169
+
+**修：字幕 rendition 已生成、菜单显示已选、画面仍不出字**
+
+上一版（b168）把 sidecar 改成随 `load` 声明，方向对但只做了三分之一。AetherEngine 源码里还有两条不可绕开的约束，这版补齐：
+
+- **AVKit 只画 master 里 `DEFAULT=YES` 那一条 native 字幕**。引擎注释原话：程序化选中的 legible 轨道「只有当它是 master 的默认那条才真的渲染」，非默认会被 `AVSmartSubtitlesController` 当成 mute-only 隐藏。现在 `load` 完成、以及每次 `.playing`（2 秒节流、幂等）都显式调 `setNativeSubtitleSelected(track: engine.nativeSubtitleDefaultOrdinal)`。
+- **native 字幕 reader 默认是惰性的**：要等宿主调 `setNativeSubtitleSelected` 才开始读 `/subs_N_M.vtt`，而 AVKit 取到空段后不会重取。现在 `eagerNativeSubtitleReaders = true`，装载期间就把整条读完，等价于一份完整的静态 VOD 字幕文件。
+- **一次只声明一条字幕**：AVKit 只有 ordinal 0 稳定可用，声明多条时目标轨可能落在后面（「取一段再丢」是设备实测结论）。所以现在只声明「当前要看的这一条」，它必然排在 0 且是默认。
+- **面板换字幕 = 重新装载**：切换前先把当前播放位置写进续播存档，重载后继续播放该位置，不会跳回上一次保存的位置。
+- 测试时看日志里这条判断卡点：`native 字幕：renditions=N default=0 已选中`。`renditions=0` 表示 rendition 没编出来（格式/声明问题），否则是选集被拒。
+
 ## 0.2.81（2026-12-14）· build 168
 
 **修：字幕能列出、选中后画面不出字（真根因）**

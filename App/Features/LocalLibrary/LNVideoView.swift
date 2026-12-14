@@ -1335,16 +1335,21 @@ struct LNVideoView: View {
         makeEngine(url: targetURL, headers: targetHeaders)
     }
 
+    /// 当前该按哪一条字幕声明（只一条）。
+    ///
+    /// 为什么只有一条：AVKit 只可靠渲染 master 里 ordinal 0 / `DEFAULT=YES` 的那条 native
+    /// rendition，程序化选中后续 ordinal 会被「取一段再丢」（Sodalite#32，引擎注释原话）。
+    /// 所以这里永远只把「当前想要的」这一条排到 0；换字幕 = 重新装载。
+    private var declaredSubtitleFile: URL? {
+        if let selected = selectedSubtitle, subtitleFiles.contains(selected) { return selected }
+        if let auto = subtitleAutoIndex, subtitleFiles.indices.contains(auto) { return subtitleFiles[auto] }
+        return subtitleFiles.first
+    }
+
     private func makeEngine(url targetURL: URL, headers targetHeaders: [String: String]) {
-        // 声明进 load 的外挂字幕：上限 6 条，选中的排第一或按下标默认选中
-        let declared = Array(subtitleFiles.prefix(6))
-        let defaultIndex: Int? = {
-            if let selected = selectedSubtitle, let index = declared.firstIndex(of: selected) {
-                return index
-            }
-            guard let auto = subtitleAutoIndex, declared.indices.contains(auto) else { return nil }
-            return auto
-        }()
+        // 声明进 load 的外挂字幕：只声明当前这一条（见 declaredSubtitleFile 的原因）
+        let declared: [URL] = declaredSubtitleFile.map { [$0] } ?? []
+        let defaultIndex: Int? = declared.isEmpty ? nil : 0
         do {
             let created = try LNAetherEngine()
             created.onStateChange = { state in
@@ -1698,14 +1703,27 @@ struct LNVideoView: View {
 
     /// 面板里选一条字幕：装载时声明过的走 rendition（能画出来），没声明过的回退 overlay。
     private func selectSubtitle(_ file: URL, on engine: LNAetherEngine) {
-        selectedSubtitle = file
-        if let index = subtitleFiles.firstIndex(of: file), engine.selectSidecar(index: index) {
+        // 当前声明（ordinal 0）就是这一条：直接切，不用重新装载
+        if declaredSubtitleFile == file, engine.selectSidecar(index: 0) {
+            selectedSubtitle = file
             pendingSubtitleReattach = nil
             DiagnosticLog.shared.record(.info, category: "播放器",
-                                        message: "选中已声明字幕 #\(index) \(file.lastPathComponent)")
-        } else {
-            attachSubtitle(file, on: engine)
+                                        message: "选中已声明字幕（ordinal 0）\(file.lastPathComponent)")
+            return
         }
+        // 换到另一条：必须重新装载才能让它成为 master 的 DEFAULT rendition
+        reloadDeclaring(subtitle: file)
+    }
+
+    /// 换字幕 = 重新装载（声明新那条）。
+    /// 先把「此刻」写进续播存档，`apply` 才不会把位置拉回上一次落盘点。
+    private func reloadDeclaring(subtitle file: URL) {
+        guard let currentURL = url else { return }
+        LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
+        selectedSubtitle = file
+        DiagnosticLog.shared.record(.info, category: "播放器",
+                                    message: "切换字幕需重新装载：\(file.lastPathComponent)")
+        apply(url: currentURL, headers: streamHeaders)
     }
 
     // MARK: - 封面

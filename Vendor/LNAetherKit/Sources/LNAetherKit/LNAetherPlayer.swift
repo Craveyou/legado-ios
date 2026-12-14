@@ -90,6 +90,13 @@ public final class LNAetherPlayer {
     /// (当前时间, 总时长)，0.25s 一次，只在播放/暂停/拖动时走。
     public var onTime: ((Double, Double) -> Void)?
     public var onTracks: (() -> Void)?
+    /// 字幕链路诊断（App 侧接到 DiagnosticLog，真机导日志就能看到 rendition 数量与选中结果）。
+    public var onDiagnostic: ((String) -> Void)?
+
+    /// 本次 load 是否声明过外挂字幕（决定要不要做 native rendition 选择）。
+    private var hasDeclaredSidecars = false
+    /// 节流：引擎会反复上报 .playing，别每次回调都重做一遍 legible 选择。
+    private var nativeSelectThrottleUntil = Date.distantPast
 
     public var duration: Double { engine.duration }
     public var currentTime: Double { engine.currentTime }
@@ -155,6 +162,10 @@ public final class LNAetherPlayer {
         case .error(let reason): mapped = .failed(reason)
         }
         onState?(mapped)
+        // 起播后 AVKit 才建立 legible group：在 .playing 上补一次 native 字幕选择（有节流、幂等）
+        if mapped == .playing {
+            selectNativeDefaultSidecar()
+        }
         if mapped == .playing || mapped == .paused || mapped == .seeking {
             startTicker()
         } else {
@@ -195,6 +206,10 @@ public final class LNAetherPlayer {
             // 声明进 LoadOptions 才会生成 /subs_N_M.vtt 的 rendition（AVKit 原生渲染）。
             // 只声明不 prepare，sidecar 仍然只能在 overlay 路径（PiP / 软件解码）里出现。
             options.prepareNativeSubtitles = true
+            // Sodalite#32：reader 一开始是惰性的（等 `setNativeSubtitleSelected` 才启动）。
+            // AVKit 取 `/subs_0_0.vtt` 时若还没读完，会拿到空段并不再重取 —— 画面就一直没字。
+            // eager 让整条在 load 期间读完，等价于一份完整的静态 VOD 字幕文件。
+            options.eagerNativeSubtitleReaders = true
             options.externalSubtitles = sidecars.map {
                 ExternalSubtitleTrack(url: $0.url, name: $0.name, language: $0.language)
             }
@@ -203,13 +218,37 @@ public final class LNAetherPlayer {
                 options.initialSubtitleTrackID = AetherEngine.externalSubtitleTrackIDBase + index
             }
         }
+        hasDeclaredSidecars = !sidecars.isEmpty
         let start: Double? = startAt > 1 ? startAt : nil
         Task { @MainActor in
             do {
                 _ = try await self.engine.load(url: url, startPosition: start, options: options)
+                self.selectNativeDefaultSidecar()
             } catch {
                 self.onState?(.failed(error.localizedDescription))
             }
+        }
+    }
+
+    /// 选中 master 里 `DEFAULT=YES` 的那条 native 字幕 rendition。
+    ///
+    /// AetherEngine 源码原话（`nativeSubtitleDefaultOrdinal`）：程序化选中的 legible 轨道
+    /// **只有当它是 master 的默认那条才真的渲染** —— 否则 AVKit 的 AVSmartSubtitlesController
+    /// 会把它当成 mute-only 隐藏。所以「vtt 已生成、菜单显示选中、画面没字」的直接原因就是
+    /// 少这一步（或选到了非默认 ordinal）。
+    private func selectNativeDefaultSidecar() {
+        guard hasDeclaredSidecars, !engine.nativeSubtitleTracks.isEmpty else { return }
+        guard Date() >= nativeSelectThrottleUntil else { return }
+        nativeSelectThrottleUntil = Date().addingTimeInterval(2)
+        let ordinal = engine.nativeSubtitleDefaultOrdinal
+        engine.setNativeSubtitleSelected(track: ordinal)
+        onDiagnostic?("native 字幕：renditions=\(engine.nativeSubtitleTracks.count) default=\(ordinal) 已选中")
+        // AVKit 起播后才建 legible group / 取第一段 vtt，稍后再补一次（重复选同一条幂等）
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard let self, self.hasDeclaredSidecars,
+                  !self.engine.nativeSubtitleTracks.isEmpty else { return }
+            self.engine.setNativeSubtitleSelected(track: self.engine.nativeSubtitleDefaultOrdinal)
         }
     }
 
