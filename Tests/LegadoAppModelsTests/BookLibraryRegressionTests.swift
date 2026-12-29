@@ -23,7 +23,7 @@ struct BookLibraryRegressionTests {
         current.name = "后台更新的名称"
         current.variable = "{\"token\":\"new\"}"
         current.readConfig = BookReadConfig()
-        current.readConfig?.ttsEngine = "saved-engine"
+        current.readConfig?.imageStyle = "saved-style"
         let repository = InMemoryBookRepository(books: [current])
         let model = BookLibraryModel(repository: repository, chapterRepository: InMemoryBookChapterRepository())
         await model.load()
@@ -33,7 +33,7 @@ struct BookLibraryRegressionTests {
         #expect(model.books.first?.name == current.name)
         #expect(model.books.first?.variable == current.variable)
         #expect(model.books.first?.durChapterPos == 42)
-        #expect(model.books.first?.readConfig?.ttsEngine == "saved-engine")
+        #expect(model.books.first?.readConfig?.imageStyle == "saved-style")
         #expect(model.books.first?.readConfig?.reSegment == true)
         #expect(await repository.load() == model.books)
     }
