@@ -359,8 +359,7 @@ public struct JavaScriptRuleEvaluator: Sendable {
             let merged = Self.mergeCookieHeaders(stored, explicit)
             if !merged.isEmpty { request.setValue(merged, forHTTPHeaderField: "Cookie") }
         }
-        let retryCount = max(prepared.retry, 0)
-        let attempts = retryCount == Int.max ? Int.max : retryCount + 1
+        let attempts = SourceRetryPolicy.attempts(forDeclaredRetryCount: prepared.retry)
         var lastError: Error = HTTPClientError.nonHTTPResponse
         for attempt in 0..<attempts {
             try executionContext.checkCancellation()
@@ -406,6 +405,11 @@ public struct JavaScriptRuleEvaluator: Sendable {
                 guard case HTTPClientError.statusResponse = error, attempt + 1 < attempts else {
                     throw error
                 }
+                // This path is synchronous (java.ajax/connect), so the
+                // backoff pause blocks the rule worker thread, as the
+                // network load itself already does. Cancellation is
+                // re-checked at the top of the next attempt.
+                Thread.sleep(forTimeInterval: Double(SourceRetryPolicy.backoffNanoseconds(afterAttempt: attempt)) / 1_000_000_000)
             }
         }
         throw lastError

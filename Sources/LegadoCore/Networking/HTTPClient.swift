@@ -644,6 +644,29 @@ public final class SourceWebViewExecutorRegistry: @unchecked Sendable {
     }
 }
 
+/// Bounds for the per-request `retry` option a book source can declare
+/// (e.g. `{"retry": 2}` in a rule URL). The value comes from untrusted
+/// source JSON, so it is clamped instead of being honored literally:
+/// without a cap a source could demand effectively endless retries
+/// against a failing server, with no pause between attempts.
+enum SourceRetryPolicy {
+    /// Maximum retries after the first attempt (so at most 4 requests).
+    static let maximumRetryCount = 3
+
+    /// Total attempts for a declared retry count, clamped to
+    /// `1...(maximumRetryCount + 1)`.
+    static func attempts(forDeclaredRetryCount retry: Int) -> Int {
+        min(max(retry, 0), maximumRetryCount) + 1
+    }
+
+    /// Pause before the retry following attempt `attempt` (0-based):
+    /// 0.5s, 1s, 2s, doubling and capped at 4s.
+    static func backoffNanoseconds(afterAttempt attempt: Int) -> UInt64 {
+        let milliseconds = min(500 << min(max(attempt, 0), 3), 4_000)
+        return UInt64(milliseconds) * 1_000_000
+    }
+}
+
 public struct SourceRateLimit: Sendable, Equatable {
     public var accessLimit: Int
     public var intervalMilliseconds: Int64
@@ -765,8 +788,7 @@ public actor SourceNetworkPolicy {
             if !merged.isEmpty { request.setValue(merged, forHTTPHeaderField: "Cookie") }
         }
 
-        let retryCount = max(prepared.retry, 0)
-        let attempts = retryCount == Int.max ? Int.max : retryCount + 1
+        let attempts = SourceRetryPolicy.attempts(forDeclaredRetryCount: prepared.retry)
         var lastError: Error = HTTPClientError.nonHTTPResponse
         for attempt in 0..<attempts {
             try Task.checkCancellation()
@@ -797,6 +819,7 @@ public actor SourceNetworkPolicy {
                     captureCookies(response: response, sourceID: source.id)
                 }
                 guard case HTTPClientError.statusResponse = error, attempt + 1 < attempts else { break }
+                try await Task.sleep(nanoseconds: SourceRetryPolicy.backoffNanoseconds(afterAttempt: attempt))
             }
         }
         let failedResponse: HTTPResponse? = if case HTTPClientError.statusResponse(let response) = lastError { response } else { nil }
@@ -863,8 +886,7 @@ public actor SourceNetworkPolicy {
                 webPrepared.headers["Cookie"] = merged
             }
         }
-        let retryCount = max(prepared.retry, 0)
-        let attempts = retryCount == Int.max ? Int.max : retryCount + 1
+        let attempts = SourceRetryPolicy.attempts(forDeclaredRetryCount: prepared.retry)
         var lastError: Error = HTTPClientError.nonHTTPResponse
         for attempt in 0..<attempts {
             do {
@@ -912,6 +934,7 @@ public actor SourceNetworkPolicy {
                     captureCookies(response: response, sourceID: source.id)
                 }
                 guard case HTTPClientError.statusResponse = error, attempt + 1 < attempts else { break }
+                try await Task.sleep(nanoseconds: SourceRetryPolicy.backoffNanoseconds(afterAttempt: attempt))
             }
         }
         let failedResponse: HTTPResponse? = if case HTTPClientError.statusResponse(let response) = lastError { response } else { nil }

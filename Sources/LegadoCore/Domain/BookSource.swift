@@ -150,7 +150,15 @@ public struct BookSource: Codable, Hashable, Identifiable, Sendable {
     }
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: SourceCodingKey.self)
-        for (key, value) in additionalFields { try values.encode(value, forKey: SourceCodingKey(key)) }
+        // Rule keys are written by encodeRule below, merged with any unknown
+        // subfields kept in additionalFields. Writing them here as well
+        // would emit duplicate JSON keys whose winner is parser-dependent,
+        // which could resurrect edited or cleared rule fields.
+        let ruleKeys: Set<String> = ["ruleExplore", "ruleSearch", "ruleBookInfo",
+                                     "ruleToc", "ruleContent", "ruleReview"]
+        for (key, value) in additionalFields where !ruleKeys.contains(key) {
+            try values.encode(value, forKey: SourceCodingKey(key))
+        }
         try values.encode(bookSourceUrl, forKey: SourceCodingKey("bookSourceUrl"))
         try values.encode(bookSourceName, forKey: SourceCodingKey("bookSourceName"))
         try values.encodeIfPresent(bookSourceGroup, forKey: SourceCodingKey("bookSourceGroup"))
@@ -186,12 +194,20 @@ public struct BookSource: Codable, Hashable, Identifiable, Sendable {
     }
 
     private func encodeRule<T: Encodable>(_ rule: T?, key: String, into values: inout KeyedEncodingContainer<SourceCodingKey>) throws {
+        // A nil rule means it was cleared (or never present): emit nothing,
+        // so leftover unknown subfields in additionalFields cannot bring
+        // the rule back as an empty object on the next decode. Unknown
+        // subfields are preserved only while the rule itself exists.
+        // Known fields cleared to nil are omitted by the rule's own
+        // encoding and, since decode keeps only unknown keys in
+        // additionalFields, stay cleared after a round-trip.
+        guard let rule else { return }
         var object: [String: JSONValue] = [:]
         if case .object(let extra) = additionalFields[key] { object = extra }
-        if let rule, case .object(let known) = try JSONValue.decode(data: JSONEncoder().encode(rule)) {
+        if case .object(let known) = try JSONValue.decode(data: JSONEncoder().encode(rule)) {
             object.merge(known) { _, new in new }
         }
-        if rule != nil || !object.isEmpty { try values.encode(object, forKey: SourceCodingKey(key)) }
+        try values.encode(object, forKey: SourceCodingKey(key))
     }
 
 }
