@@ -29,7 +29,9 @@ enum NASProtocol: String, Codable, CaseIterable, Identifiable, Sendable {
     var other: NASProtocol { self == .smb ? .webdav : .smb }
 }
 
-/// 一条飞牛 NAS 的连接配置（内外网共用一个入口，但两条链路各有各的地址），持久化在 UserDefaults。
+/// 一条飞牛 NAS 的连接配置（内外网共用一个入口，但两条链路各有各的地址）。
+/// 非敏感配置持久化在 UserDefaults；两个密码只存在内存与 Keychain 中，
+/// Codable 编码时不写出（见下方自定义 Codable），旧版明文在加载时迁移。
 /// - smbHost：局域网 IP，内网走 SMB2/3 直连
 /// - webdavHost：外网域名（或公网 IP），外网走 WebDAV
 /// App 自动探测当前可用链路并记住结果；两套账号可不同，WebDAV 留空时复用主账号。
@@ -39,6 +41,7 @@ struct FeiniuConnection: Codable, Identifiable, Hashable, Sendable {
     var smbHost: String = ""              // 局域网 IP（SMB）
     var webdavHost: String = ""           // 外网域名（WebDAV）
     var username: String = ""             // SMB 账号（主账号）
+    /// 主账号密码：仅内存 + Keychain，不进 UserDefaults（编码时省略）。
     var password: String = ""
     var share: String = ""                // SMB 共享名
     var smbPort: Int = 445
@@ -48,7 +51,13 @@ struct FeiniuConnection: Codable, Identifiable, Hashable, Sendable {
     var webdavPort: Int = 5006
     var webdavRootPath: String = "/"
     var webdavUsername: String = ""       // 留空复用主账号
+    /// WebDAV 密码：仅内存 + Keychain，不进 UserDefaults（编码时省略）。
     var webdavPassword: String = ""
+    /// 是否显式允许明文 HTTP WebDAV（Basic 认证会明文传输）。
+    /// nil/false = 不允许：配置为 https 时探测绝不自动降级到 http。
+    /// Optional 是为了兼容旧版本保存的连接 JSON（缺 key 时解码为 nil）。
+    /// TODO(UI)：编辑表单尚无此开关，目前只能靠把 webdavScheme 显式选为 http 来允许。
+    var allowInsecureHTTP: Bool? = nil
     /// 各分类在 NAS 上的目录路径（key 为 LNCategory.rawValue）。
     /// 留空 / 缺失表示用默认：初始路径下的同名文件夹（漫画/整理/短剧/电影）。
     /// 用 Optional 是为了让旧版本保存的连接仍能解码——Swift 合成的 Decodable
@@ -108,12 +117,137 @@ struct FeiniuConnection: Codable, Identifiable, Hashable, Sendable {
     var effectiveWebDAVUsername: String { webdavUsername.isEmpty ? username : webdavUsername }
     var effectiveWebDAVPassword: String { webdavPassword.isEmpty ? password : webdavPassword }
 
+    /// 明文 HTTP 是否被用户显式允许：要么 scheme 本身就选了 http，
+    /// 要么打开了 allowInsecureHTTP 开关。两者皆无时，任何 http 端点
+    /// （探测候选、端点记忆、内网流式）都不得发送 Basic 认证。
+    var allowsInsecureHTTP: Bool {
+        webdavScheme.lowercased() == "http" || allowInsecureHTTP == true
+    }
+
     /// 去掉用户可能一并粘贴的 scheme 与端口，只保留主机部分。
     static func cleanedHost(_ raw: String) -> String {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: value), url.scheme != nil, let host = url.host { value = host }
         if let colon = value.firstIndex(of: ":") { value = String(value[..<colon]) }
         return value
+    }
+}
+
+// MARK: - Codable（密码不落 UserDefaults）
+
+extension FeiniuConnection {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, smbHost, webdavHost, username, password, share, smbPort
+        case webdavScheme, webdavPort, webdavRootPath, webdavUsername, webdavPassword
+        case allowInsecureHTTP, categoryPaths, createdAt
+    }
+
+    /// 解码兼容两代数据：
+    /// - 旧版 JSON 里带明文 password/webdavPassword：照常读进内存，
+    ///   由 FeiniuConnectionStore.load() 迁入 Keychain 后重写为无密码版本。
+    /// - 新版 JSON 不含密码 key：解码为 ""，随后从 Keychain 回填。
+    /// 其余字段全部 decodeIfPresent + 默认值，缺 key 不再让整份列表解码失败。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? "飞牛 NAS"
+        smbHost = try container.decodeIfPresent(String.self, forKey: .smbHost) ?? ""
+        webdavHost = try container.decodeIfPresent(String.self, forKey: .webdavHost) ?? ""
+        username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
+        password = try container.decodeIfPresent(String.self, forKey: .password) ?? ""
+        share = try container.decodeIfPresent(String.self, forKey: .share) ?? ""
+        smbPort = try container.decodeIfPresent(Int.self, forKey: .smbPort) ?? 445
+        webdavScheme = try container.decodeIfPresent(String.self, forKey: .webdavScheme) ?? "https"
+        webdavPort = try container.decodeIfPresent(Int.self, forKey: .webdavPort) ?? 5006
+        webdavRootPath = try container.decodeIfPresent(String.self, forKey: .webdavRootPath) ?? "/"
+        webdavUsername = try container.decodeIfPresent(String.self, forKey: .webdavUsername) ?? ""
+        webdavPassword = try container.decodeIfPresent(String.self, forKey: .webdavPassword) ?? ""
+        allowInsecureHTTP = try container.decodeIfPresent(Bool.self, forKey: .allowInsecureHTTP)
+        categoryPaths = try container.decodeIfPresent([String: String].self, forKey: .categoryPaths)
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+
+    /// 编码只写非敏感配置：password / webdavPassword 永不写出，
+    /// 因此 UserDefaults、备份导出里都不会再出现 NAS 密码明文。
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(smbHost, forKey: .smbHost)
+        try container.encode(webdavHost, forKey: .webdavHost)
+        try container.encode(username, forKey: .username)
+        try container.encode(share, forKey: .share)
+        try container.encode(smbPort, forKey: .smbPort)
+        try container.encode(webdavScheme, forKey: .webdavScheme)
+        try container.encode(webdavPort, forKey: .webdavPort)
+        try container.encode(webdavRootPath, forKey: .webdavRootPath)
+        try container.encode(webdavUsername, forKey: .webdavUsername)
+        try container.encodeIfPresent(allowInsecureHTTP, forKey: .allowInsecureHTTP)
+        try container.encodeIfPresent(categoryPaths, forKey: .categoryPaths)
+        try container.encode(createdAt, forKey: .createdAt)
+    }
+}
+
+// MARK: - Keychain（NAS 密码）
+
+/// NAS 密码的 Keychain 存取：generic password，service 按连接 id 分开，
+/// account 区分主密码 / WebDAV 密码。删除连接时按 service 整组删掉。
+enum FeiniuKeychain {
+    static let mainAccount = "password"
+    static let webdavAccount = "webdavPassword"
+
+    private static func service(_ connectionID: UUID) -> String {
+        "nas.feiniu.connection.\(connectionID.uuidString)"
+    }
+
+    private static func baseQuery(connectionID: UUID, account: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service(connectionID),
+            kSecAttrAccount as String: account
+        ]
+    }
+
+    static func password(connectionID: UUID, account: String) -> String? {
+        var query = baseQuery(connectionID: connectionID, account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// 写入密码；空字符串表示「无此密码」（如 WebDAV 留空复用主账号），删除对应条目。
+    /// 返回是否成功——调用方据此决定能否清掉旧的明文副本，失败时保留明文待下次重试，
+    /// 绝不能先删明文再发现 Keychain 没写进去。
+    @discardableResult
+    static func setPassword(_ value: String, connectionID: UUID, account: String) -> Bool {
+        let query = baseQuery(connectionID: connectionID, account: account)
+        if value.isEmpty {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let attributes: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            // 首次解锁后可用（后台恢复下载也要读），且不随备份迁移到新设备。
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if updateStatus == errSecSuccess { return true }
+        guard updateStatus == errSecItemNotFound else { return false }
+        var addQuery = query
+        for (key, attribute) in attributes { addQuery[key] = attribute }
+        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// 删除某条连接的全部 Keychain 条目（主密码 + WebDAV 密码）。
+    static func deleteAll(connectionID: UUID) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service(connectionID)
+        ]
+        _ = SecItemDelete(query as CFDictionary)
     }
 }
 
@@ -165,6 +299,28 @@ final class FeiniuConnectionStore: ObservableObject {
         if let data = defaults.data(forKey: key),
            let decoded = try? JSONDecoder().decode([FeiniuConnection].self, from: data) {
             connections = decoded
+            // 密码回填 / 迁移：JSON 里还有明文（旧版数据）说明还没迁过，
+            // 以明文为准迁入 Keychain 后重写无密码版本；没有明文则从 Keychain 读。
+            var hadPlaintext = false
+            for index in connections.indices {
+                let id = connections[index].id
+                if connections[index].password.isEmpty {
+                    connections[index].password =
+                        FeiniuKeychain.password(connectionID: id, account: FeiniuKeychain.mainAccount) ?? ""
+                } else {
+                    hadPlaintext = true
+                }
+                if connections[index].webdavPassword.isEmpty {
+                    connections[index].webdavPassword =
+                        FeiniuKeychain.password(connectionID: id, account: FeiniuKeychain.webdavAccount) ?? ""
+                } else {
+                    hadPlaintext = true
+                }
+            }
+            // v4 已是权威数据，旧版键（含明文密码的重复副本）一律清掉。
+            // 即使下面迁移因 Keychain 写入失败而推迟，v4 里的明文还在，下次启动可重试。
+            for legacy in legacyKeys { defaults.removeObject(forKey: legacy) }
+            if hadPlaintext { persist() }
             return
         }
         // v3：单地址。旧地址先同时填入内网/外网，用户可在编辑页改成各自的 IP / 域名。
@@ -216,9 +372,26 @@ final class FeiniuConnectionStore: ObservableObject {
         }
     }
 
-    private func persist() {
-        guard let data = try? JSONEncoder().encode(connections) else { return }
+    /// 先把全部密码写进 Keychain，全部成功后才写无密码的配置 JSON 并清掉旧版键。
+    /// 任一密码写入失败则不触碰 UserDefaults：旧数据（含待迁移明文）原样保留，
+    /// 下次启动重试迁移；内存中的连接不受影响，本次会话照常可用。
+    /// - Returns: 是否已完整落盘（调用方据此决定能否删被删连接的 Keychain 条目）。
+    @discardableResult
+    private func persist() -> Bool {
+        for connection in connections {
+            guard FeiniuKeychain.setPassword(connection.password,
+                                             connectionID: connection.id,
+                                             account: FeiniuKeychain.mainAccount),
+                  FeiniuKeychain.setPassword(connection.webdavPassword,
+                                             connectionID: connection.id,
+                                             account: FeiniuKeychain.webdavAccount) else {
+                return false
+            }
+        }
+        guard let data = try? JSONEncoder().encode(connections) else { return false }
         defaults.set(data, forKey: key)
+        for legacy in legacyKeys { defaults.removeObject(forKey: legacy) }
+        return true
     }
 
     func upsert(_ connection: FeiniuConnection) {
@@ -241,7 +414,11 @@ final class FeiniuConnectionStore: ObservableObject {
 
     func delete(_ connection: FeiniuConnection) {
         connections.removeAll { $0.id == connection.id }
-        persist()
+        // 配置落盘成功后才删 Keychain：若 persist 失败，旧配置下次启动还会回来，
+        // 密码必须还在，否则连接复活但密码丢失。
+        if persist() {
+            FeiniuKeychain.deleteAll(connectionID: connection.id)
+        }
         UserDefaults.standard.removeObject(forKey: FeiniuNASService.cacheKey(connection.id))
         // 连同证书 pin 与端点记忆一起清掉，删除重加 = 完全重新信任
         FeiniuTrustDelegate.resetPinnedCertificate(host: connection.webdavHost)

@@ -21,6 +21,20 @@ struct NASEntry: Identifiable, Hashable, Sendable {
     let size: Int64
 }
 
+/// 服务器返回的文件名 → 本地文件名。entry.name 来自远端（恶意/被攻陷的 NAS
+/// 可返回 "../../xxx"），直接拼本地路径会写出下载目录（路径穿越）。
+/// 只取 lastPathComponent，且结果为 "." / ".." 或仍含分隔符时拒绝（返回 nil）。
+enum NASLocalFilename {
+    static func sanitized(_ rawName: String) -> String? {
+        let base = (rawName as NSString).lastPathComponent
+        guard !base.isEmpty, base != ".", base != "..",
+              !base.contains("/"), !base.contains("\\"), !base.contains("\0") else {
+            return nil
+        }
+        return base
+    }
+}
+
 /// WebDAV 实际命中的接入点。
 /// 飞牛默认 5005(HTTP) / 5006(HTTPS)，但常见环境只映射了其中一个端口，
 /// 或者只在路由器/反代上放了 443。探测成功后记住命中的组合，后续直接用。
@@ -48,10 +62,20 @@ enum FeiniuEndpointStore {
         guard let raw = UserDefaults.standard.string(forKey: key(connection.id, host: host ?? connection.webdavHost)) else { return nil }
         let parts = raw.split(separator: "|")
         guard parts.count == 2, let port = Int(parts[1]) else { return nil }
-        return FeiniuWebDAVEndpoint(scheme: String(parts[0]), port: port)
+        let endpoint = FeiniuWebDAVEndpoint(scheme: String(parts[0]), port: port)
+        // 旧版自动降级留下的明文端点记忆：用户没显式允许 http 就作废并清掉，
+        // 不能让历史降级结果继续把 Basic 认证发到明文链路。
+        guard endpoint.scheme.lowercased() != "http" || connection.allowsInsecureHTTP else {
+            clear(for: connection, host: host)
+            return nil
+        }
+        return endpoint
     }
 
     static func store(_ endpoint: FeiniuWebDAVEndpoint, for connection: FeiniuConnection, host: String? = nil) {
+        // 明文端点只在用户显式配置 http / 打开 allowInsecureHTTP 时才允许记住；
+        // 探测降级命中的 http 端点绝不持久化。
+        guard endpoint.scheme.lowercased() != "http" || connection.allowsInsecureHTTP else { return }
         UserDefaults.standard.set("\(endpoint.scheme)|\(endpoint.port)", forKey: key(connection.id, host: host ?? connection.webdavHost))
     }
 
@@ -403,7 +427,9 @@ enum FeiniuSMB {
         try await connect(manager, connection)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("feiniu-smb-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let filename = entry.name.isEmpty ? "download" : entry.name
+        guard let filename = entry.name.isEmpty ? "download" : NASLocalFilename.sanitized(entry.name) else {
+            throw FeiniuError.smb("服务器返回的文件名不合法，已拒绝下载")
+        }
         let target = folder.appendingPathComponent(filename)
         try await manager.downloadItem(atPath: entry.path, to: target, progress: nil)
         return target
@@ -466,6 +492,8 @@ final class StreamStyleCache: @unchecked Sendable {
 enum FeiniuWebDAV {
     /// 候选端点：用户配置的排第一，再补飞牛常见的 5005/5006/443。
     /// 很多失败不是账号问题，而是公网只映射了其中一个端口。
+    /// 安全约束：明文 http 候选只在用户显式配置 http 或打开 allowInsecureHTTP 时才出现——
+    /// 配置 https 时探测失败就报错，绝不自动降级到 http 把 Basic 认证明文发出去。
     /// - Parameter host: 端点记忆按 host 分键，内网 IP 与外网域名各自命中各自的端点。
     static func candidates(for connection: FeiniuConnection, host: String? = nil) -> [FeiniuWebDAVEndpoint] {
         var list = [FeiniuWebDAVEndpoint(scheme: connection.webdavScheme,
@@ -479,12 +507,16 @@ enum FeiniuWebDAV {
         ]
         for item in common where !list.contains(item) { list.append(item) }
         // 上次命中的端点排最前，避免每次进来都从错端口试起
+        // （endpoint(for:) 已过滤掉未授权的明文端点记忆）
         if let stored = FeiniuEndpointStore.endpoint(for: connection, host: host),
            let index = list.firstIndex(of: stored) {
             list.remove(at: index)
             list.insert(stored, at: 0)
         }
-        return list
+        // 未显式允许明文时剔除全部 http 候选（即常见端口补全里的明文项）
+        return list.filter {
+            $0.scheme.lowercased() != "http" || connection.allowsInsecureHTTP
+        }
     }
 
     /// 逐个候选端点试 PROPFIND；成功即记住该端点。
@@ -612,7 +644,9 @@ enum FeiniuWebDAV {
         let folder = manager.temporaryDirectory
             .appendingPathComponent("feiniu-part-\(connection.id.uuidString)", isDirectory: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        let filename = entry.name.isEmpty ? "download" : entry.name
+        guard let filename = entry.name.isEmpty ? "download" : NASLocalFilename.sanitized(entry.name) else {
+            throw FeiniuError.webdav("服务器返回的文件名不合法，已拒绝下载")
+        }
         let target = folder.appendingPathComponent(filename)
         let resumeFile = folder.appendingPathComponent(filename + ".resume")
 
@@ -657,7 +691,10 @@ enum FeiniuWebDAV {
         // ★ 内网直连（host 覆盖）时端点不能沿用外网配置：播放器（AVPlayer/FFmpeg）
         // 的网络栈**不吃 App 的 TOFU 信任**，自签 https URL 会被系统拒载——
         // b147 的回归就是探测（App 内 session）成功而播放（播放器 session）一直加载。
-        // 所以内网直连一律优先明文 http:5005（播放器对 http 无校验），自签 https 兜底；
+        // 所以内网直连曾一律优先明文 http:5005（播放器对 http 无校验），自签 https 兜底；
+        // 但明文会把 Basic 认证明文发到局域网，配置 https 时这属于静默降级——
+        // 现在只有用户显式配置 http / 打开 allowInsecureHTTP 才试 http:5005，
+        // 否则只试 https:5006，播放器拒载时由调用方回退整文件下载（走 App 内 TOFU session）。
         // 命中的端点记到该 host 名下（EndpointStore 键带 host），下次直接用。
         let endpointSequence: [FeiniuWebDAVEndpoint?]
         if let host {
@@ -665,7 +702,9 @@ enum FeiniuWebDAV {
             if let stored = FeiniuEndpointStore.endpoint(for: connection, host: host) {
                 sequence.append(stored)
             }
-            sequence.append(FeiniuWebDAVEndpoint(scheme: "http", port: 5005))
+            if connection.allowsInsecureHTTP {
+                sequence.append(FeiniuWebDAVEndpoint(scheme: "http", port: 5005))
+            }
             sequence.append(FeiniuWebDAVEndpoint(scheme: "https", port: 5006))
             endpointSequence = sequence
         } else {
@@ -820,6 +859,11 @@ enum FeiniuWebDAV {
             ?? FeiniuEndpointStore.endpoint(for: connection, host: host)
             ?? FeiniuWebDAVEndpoint(scheme: connection.webdavScheme, port: connection.webdavPort)
         guard (1...65535).contains(resolved.port) else { throw FeiniuError.invalidAddress }
+        // 最后一道防线：无论端点来自参数、记忆还是配置，未显式允许明文时
+        // 绝不构造带 Basic 认证的 http 请求（防静默降级）。
+        guard resolved.scheme.lowercased() != "http" || connection.allowsInsecureHTTP else {
+            throw FeiniuError.webdav("已阻止明文 HTTP 连接（会明文发送账号密码）；如确需使用，请在连接设置中显式选择 HTTP")
+        }
         var components = URLComponents()
         components.scheme = resolved.scheme
         components.host = host ?? connection.webdavHost
@@ -901,7 +945,8 @@ final class NASTimedCache<V: Sendable>: @unchecked Sendable {
 ///   绝不递归遍历 15GB 目录求大小（那是启动卡顿的性能陷阱）。
 /// - 一致性兜底：首次使用时对 tmp 下的 `feiniu-*` 目录做**一层**目录名比对，
 ///   不在 manifest 记录里的（崩溃/旧版遗留）直接删 —— 只列目录名，不下钻算大小。
-/// - 超期：lastAccess 超过 7 天的条目连同文件与所在目录一起删（启动清超期）。
+/// - 超期：lastAccess 超过 7 天的条目只删该文件本身（启动清超期）；
+///   WebDAV 下载目录按连接共享，删目录会连带删掉同连接的全部缓存。
 /// - 配额：总量超 15GB 按 lastAccess 从旧到新删，删到 90% 停手，避免每次下载都触发。
 final class FeiniuDownloadCache: @unchecked Sendable {
     static let shared = FeiniuDownloadCache()
@@ -1014,13 +1059,12 @@ final class FeiniuDownloadCache: @unchecked Sendable {
         saveManifestLocked(entries)
     }
 
-    /// 删文件 + 所在的 feiniu-* 目录（下载目录里通常只有这一个文件）。
+    /// 只删该条目对应的文件本身，绝不删父目录：
+    /// WebDAV 下载目录 feiniu-part-<连接id> 被同连接所有下载共享，
+    /// 删目录会把同连接其他缓存（及 .resume 断点）一并清掉。
+    /// 空目录残留无害，孤儿目录回收会在下次启动时处理。
     private func removeFiles(of entry: Entry) {
         try? manager.removeItem(atPath: entry.path)
-        let folder = URL(fileURLWithPath: entry.path).deletingLastPathComponent()
-        if folder.lastPathComponent.hasPrefix("feiniu-") {
-            try? manager.removeItem(at: folder)
-        }
     }
 
     private func loadManifestLocked() -> [Entry] {
@@ -1062,8 +1106,27 @@ final class FeiniuDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
         // location 是临时文件，回调返回后 session 会删 —— 必须在本回调内同步搬走
         lock.lock(); defer { lock.unlock() }
         guard let target = target else { return }
+        // 先验 HTTP 状态：401/404/5xx 时 downloadTask 也会「成功」完成，
+        // body 是错误页——不能当文件存下来，更不能登记进缓存。
+        guard let http = downloadTask.response as? HTTPURLResponse else {
+            finish(.failure(FeiniuError.nonHTTP))
+            return
+        }
+        guard (200...299).contains(http.statusCode) else {
+            // 永久性错误（4xx，如 401/404/416）下旧续传数据已失效，清掉避免
+            // 下次拿坏断点反复续传；408/429 与 5xx 是暂时性的，保留断点重试。
+            if (400...499).contains(http.statusCode), http.statusCode != 408, http.statusCode != 429,
+               let resumeFile {
+                try? FileManager.default.removeItem(at: resumeFile)
+            }
+            finish(.failure(FeiniuError.http(http.statusCode)))
+            return
+        }
         do {
-            try FileManager.default.removeItem(at: target)
+            // 目标不存在是常态（首次下载），removeItem 对不存在路径会抛错，必须先判存在
+            if FileManager.default.fileExists(atPath: target.path) {
+                try FileManager.default.removeItem(at: target)
+            }
             try FileManager.default.moveItem(at: location, to: target)
             // 下载成功，续传数据作废
             if let resumeFile { try? FileManager.default.removeItem(at: resumeFile) }
