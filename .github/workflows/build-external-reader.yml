@@ -55,7 +55,7 @@ jobs:
 
     steps:
       - name: 检出工程
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 选择 Xcode 27
         run: |
@@ -68,14 +68,12 @@ jobs:
           sudo xcode-select -s "$CANDIDATE/Contents/Developer"
           xcodebuild -version
 
-      # 首轮观察态：continue-on-error 让测试失败不阻断构建，结果在日志中可见。
-      # 连续两轮稳定后删掉 continue-on-error，转为强制门禁。
+      # 强制门禁：任一步骤失败都会使 test job 失败，build job（needs: test）
+      # 随之跳过，构建与 Release 发布都不会进行。
       - name: SwiftPM 单元测试（LegadoCore / AppModels）
-        continue-on-error: true
         run: swift test --disable-sandbox
 
       - name: 静态检查（pbxproj 登记 + 部署目标一致性）
-        continue-on-error: true
         run: python3 Tools/check_localmerge.py
 
   build:
@@ -85,7 +83,7 @@ jobs:
 
     steps:
       - name: 检出工程
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 选择 Xcode 27
         run: |
@@ -123,7 +121,7 @@ jobs:
       # SPM 依赖缓存：KSPlayer / SwiftSoup / Kanna 等首次解析后复用，
       # 降低 GitHub 公网抖动导致的偶发解析失败；key 只看依赖声明，不随版本号变化。
       - name: 恢复 SPM 依赖缓存
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/SourcePackages
           key: spm-${{ runner.os }}-${{ hashFiles('**/Package.resolved', 'Package.swift') }}
@@ -177,7 +175,7 @@ jobs:
 
       - name: 上传 Package.resolved（依赖锁定用）
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Package.resolved
           path: Package.resolved.generated
@@ -203,7 +201,7 @@ jobs:
           ls -lh "$IPA"
 
       - name: 上传产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.ipa_name }}-artifact
           path: ${{ env.IPA_PATH }}
@@ -250,7 +248,7 @@ jobs:
       - name: 发布 GitHub Release（未签名 IPA）
         if: ${{ inputs.publish_release == 'true' }}
         continue-on-error: true
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: 熊猫阅读 ${{ env.RELEASE_TAG }} · 未签名 IPA
