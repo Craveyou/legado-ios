@@ -89,6 +89,40 @@ struct ApplicationSettingsTests {
         settings.userAgent = "Global UA"
         #expect(settings.configure(prepared.urlRequest()).value(forHTTPHeaderField: "User-Agent") == nil)
     }
+
+    @Test func certificateMigrationFlipsLegacyOptInExactlyOnce() throws {
+        let suite = "legado.settings.migration.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Simulate a pre-fix install: stored settings carry the old
+        // insecure default and no migration marker exists yet.
+        var legacy = ApplicationSettings()
+        legacy.ignoreCertificateErrors = true
+        legacy.userAgent = "Legacy UA"
+        defaults.set(try JSONEncoder().encode(legacy), forKey: ApplicationSettingsStore.key)
+        let store = ApplicationSettingsStore(defaults: defaults)
+        #expect(store.settings.ignoreCertificateErrors == false)
+        #expect(store.settings.userAgent == "Legacy UA")
+        // The flip is persisted, not just applied in memory.
+        let persisted = try JSONDecoder().decode(
+            ApplicationSettings.self,
+            from: try #require(defaults.data(forKey: ApplicationSettingsStore.key)))
+        #expect(persisted.ignoreCertificateErrors == false)
+        // A later manual opt-in is respected and never flipped again.
+        var optedIn = store.settings
+        optedIn.ignoreCertificateErrors = true
+        try store.save(optedIn)
+        #expect(store.settings.ignoreCertificateErrors == true)
+        #expect(ApplicationSettingsStore(defaults: defaults).settings.ignoreCertificateErrors == true)
+    }
+
+    @Test func certificateMigrationLeavesFreshInstallSecure() {
+        let suite = "legado.settings.fresh.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ApplicationSettingsStore(defaults: defaults)
+        #expect(store.settings.ignoreCertificateErrors == false)
+    }
 }
 
 private final class SettingsEchoURLProtocol: URLProtocol, @unchecked Sendable {

@@ -122,23 +122,53 @@ public enum SettingsError: Error, LocalizedError {
 public final class ApplicationSettingsStore: @unchecked Sendable {
     public static let shared = ApplicationSettingsStore()
     public static let key = "legado.applicationSettings.v1"
+    /// Marker for the one-time certificate-verification migration below.
+    static let certificateMigrationKey = "legado.applicationSettings.certMigration.v1"
     private let defaults: UserDefaults
+    private let lock = NSLock()
 
     public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     public var settings: ApplicationSettings {
-        guard let data = defaults.data(forKey: Self.key) else { return .init() }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = defaults.data(forKey: Self.key) else {
+            // Fresh install: secure defaults already apply; mark the
+            // migration done so a later manual opt-in is never flipped.
+            defaults.set(true, forKey: Self.certificateMigrationKey)
+            return .init()
+        }
         // Corrupt or invalid stored data must fail safe, never insecure:
         // fall back to the secure defaults (certificate verification on)
         // and leave the stored bytes untouched so a later save or manual
         // recovery is not silently pre-empted by an insecure reset.
         guard let value = try? JSONDecoder().decode(ApplicationSettings.self, from: data),
-              let validated = try? value.validated() else { return .init() }
+              var validated = try? value.validated() else { return .init() }
+        if !defaults.bool(forKey: Self.certificateMigrationKey) {
+            // One-time migration: versions before the secure default saved
+            // `ignoreCertificateErrors = true` even for users who never
+            // touched the toggle. Flip it off exactly once and persist;
+            // the marker makes any later manual opt-in stick.
+            // NAS connections are unaffected: they use FeiniuTrustDelegate
+            // TOFU certificate pinning and never read this setting.
+            if validated.ignoreCertificateErrors {
+                validated.ignoreCertificateErrors = false
+                if let encoded = try? JSONEncoder().encode(validated) {
+                    defaults.set(encoded, forKey: Self.key)
+                }
+            }
+            defaults.set(true, forKey: Self.certificateMigrationKey)
+        }
         return validated
     }
 
     public func save(_ settings: ApplicationSettings) throws {
         let validated = try settings.validated()
+        lock.lock()
+        defer { lock.unlock() }
         defaults.set(try JSONEncoder().encode(validated), forKey: Self.key)
+        // An explicit save is a user choice: never let the one-time
+        // migration override it afterwards.
+        defaults.set(true, forKey: Self.certificateMigrationKey)
     }
 }
