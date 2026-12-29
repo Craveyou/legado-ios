@@ -235,7 +235,9 @@ private struct BookmarkReaderDestination: View {
         var restored = book
         if restored.readConfig == nil { restored.readConfig = BookReadConfig() }
         restored.readConfig?.epubLocation = bookmark.epubLocation
-        restored.durChapterIndex = target
+        // target 是数组下标（resolvedChapterIndex 的返回值），durChapterIndex
+        // 存的是 chapter.index 字段值，两者不能混用。
+        restored.durChapterIndex = loaded[target].index
         restored.durChapterPos = max(bookmark.chapterPosition, 0)
         restored.durChapterTitle = loaded[target].title
         chapters = loaded

@@ -196,7 +196,11 @@ final class ReaderViewModel: ObservableObject {
         self.chapters = chapters
         currentIndex = resolvedIndex
         self.localService = localService
-        requestedPosition = resolvedIndex == book.durChapterIndex ? max(book.durChapterPos, 0) : 0
+        // durChapterIndex 是 chapter.index 字段值，resolvedIndex 是数组下标，
+        // 两者不能直接比（有卷/重排时不一致）。
+        requestedPosition = chapters.indices.contains(resolvedIndex)
+            && chapters[resolvedIndex].index == book.durChapterIndex
+            ? max(book.durChapterPos, 0) : 0
         title = chapters.indices.contains(resolvedIndex) ? chapters[resolvedIndex].title : book.name
     }
 
@@ -521,8 +525,14 @@ final class ReaderViewModel: ObservableObject {
         return output
     }
 
+    /// 把 initialIndex 解析成数组下标。initialIndex 是 chapter.index 字段值
+    /// （与 Book.durChapterIndex、目录点章传的 chapter.index 同义），不是数组
+    /// 下标：有卷/重排时两者不一致，按下标开会开错章。currentIndex 才是下标。
+    /// 对不上任何章节（重新分章后旧索引失效）时回退到第一章可读章节。
     private static func validIndex(_ requested: Int, chapters: [BookChapter]) -> Int {
-        if chapters.indices.contains(requested), !chapters[requested].isVolume { return requested }
+        if let position = chapters.firstIndex(where: { !$0.isVolume && $0.index == requested }) {
+            return position
+        }
         return chapters.firstIndex(where: { !$0.isVolume }) ?? 0
     }
 }

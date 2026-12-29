@@ -224,7 +224,7 @@ struct LNReaderView: View {
             .onChange(of: displayChapter.id) { _, _ in
                 // b110：章内「下一章」翻章也更新「继续阅读」记录——
                 // 之前只有章节列表点章才写，翻几章后退出，继续阅读仍停进入时那一章
-                LNReadingTracker.recordBook(source: source, book: book, chapter: displayChapter)
+                LNReadingTracker.recordBook(source: source, book: book, chapter: displayChapter, chapters: chapters)
                 initialScrollOffset = nil
                 proxy.scrollTo(LNReaderView.topAnchorID, anchor: .top)
             }

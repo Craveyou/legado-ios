@@ -5,7 +5,7 @@ import QuartzCore
 
 // MARK: - 动图解码与播放
 // 参照 LocalNovel FrameDecoder / AnimatedImageView：ImageIO 逐帧解码 + CADisplayLink 播放。
-// 零第三方依赖，iOS 15 全兼容。内存保护：最多 12 张动图驻留、单边 1200px。
+// 零第三方依赖，iOS 15 全兼容。内存保护：帧缓存按解码像素成本封顶、单边 1000px。
 
 struct LNAnimatedFrame {
     let image: UIImage
@@ -25,26 +25,53 @@ struct LNAnimatedFramesPayload: @unchecked Sendable {
 /// NSCache 本身线程安全；加 @unchecked Sendable 仅用于 Swift 6 静态属性检查。
 final class LNAnimatedFrameCache: @unchecked Sendable {
     static let shared = LNAnimatedFrameCache()
-    private let cache = NSCache<NSURL, LNFrameBox>()
+    private let cache = NSCache<NSString, LNFrameBox>()
     private let queue = DispatchQueue(label: "ln.animated.decode",
                                       qos: .userInitiated,
                                       attributes: .concurrent)
 
-    private init() { cache.countLimit = 6 }
+    private init() {
+        cache.countLimit = 6
+        // 成本封顶：45 帧 1000px 一张动图可达上百 MB，只限张数的话
+        // 6 张驻留就能超 1GB。按解码像素字节计费，总量封在 96MB。
+        cache.totalCostLimit = 96 * 1024 * 1024
+    }
+
+    /// 缓存键含文件版本（大小+修改时间）：同路径文件被替换后不命中旧帧。
+    private func key(for url: URL) -> String {
+        guard url.isFileURL,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value else {
+            return url.absoluteString
+        }
+        let modified = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(url.path)|\(size)|\(modified)"
+    }
+
+    private static func cost(of frames: [LNAnimatedFrame]) -> Int {
+        frames.reduce(0) { sum, frame in
+            guard let cg = frame.image.cgImage else { return sum }
+            return sum + cg.bytesPerRow * cg.height
+        }
+    }
 
     /// 只查缓存，不触发解码（主线程安全）
     func cached(for url: URL) -> [LNAnimatedFrame]? {
-        cache.object(forKey: url as NSURL)?.frames
+        cache.object(forKey: key(for: url) as NSString)?.frames
     }
 
     /// 后台解帧；主线程绝不参与
     func load(url: URL) async -> LNAnimatedFramesPayload {
-        if let hit = cached(for: url) { return LNAnimatedFramesPayload(frames: hit) }
+        let cacheKey = key(for: url)
+        if let hit = cache.object(forKey: cacheKey as NSString)?.frames {
+            return LNAnimatedFramesPayload(frames: hit)
+        }
         return await withCheckedContinuation { continuation in
             queue.async {
                 let decoded = LNAnimatedDecoder.decode(url: url)
                 if !decoded.isEmpty {
-                    self.cache.setObject(LNFrameBox(decoded), forKey: url as NSURL)
+                    self.cache.setObject(LNFrameBox(decoded), forKey: cacheKey as NSString,
+                                         cost: Self.cost(of: decoded))
                 }
                 continuation.resume(returning: LNAnimatedFramesPayload(frames: decoded))
             }

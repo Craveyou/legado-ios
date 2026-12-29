@@ -134,6 +134,13 @@ final class LNImageLoader: @unchecked Sendable {
     }
 
     private func key(_ url: URL, _ maxPixel: CGFloat) -> NSString {
-        "\(url.path)|\(Int(maxPixel))" as NSString
+        // 键含文件版本（大小+修改时间）：同路径图片被替换后不命中旧图。
+        guard url.isFileURL,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value else {
+            return "\(url.path)|\(Int(maxPixel))" as NSString
+        }
+        let modified = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(url.path)|\(size)|\(modified)|\(Int(maxPixel))" as NSString
     }
 }

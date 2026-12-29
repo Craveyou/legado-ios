@@ -52,6 +52,9 @@ struct LNVideoView: View {
     /// 续播位置与落盘节流
     @State private var resumeSeconds: Double = 0
     @State private var lastPersistedBucket: Double = -1
+    /// 已播完：.ended 已清续播存档，退出/关全屏/拆引擎时不能再把片尾位置
+    /// 写回去（否则下次打开停在结尾）。seek 回片中或重新装载时清掉。
+    @State private var hasFinishedPlayback = false
 
     /// 同目录外挂字幕（已下载到本地）
     @State private var subtitleFiles: [URL] = []
@@ -228,9 +231,7 @@ struct LNVideoView: View {
             videoRotation = 0
             isBoosting = false
             showSubtitlePanel = false
-            if current > 0 {
-                LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
-            }
+            persistPlaybackPosition()
             onFullscreenEnd?()
         }) {
             if let engine {
@@ -1186,6 +1187,8 @@ struct LNVideoView: View {
     /// 不这么做的话，`seek` 在 NAS 上要 0.5–2 秒，这期间 ticker 每 0.25 秒还在报旧位置，
     /// 游标会先弹回原处再跳过去。
     private func commitSeek(_ engine: LNAetherEngine, to target: Double) {
+        // seek 回片中 = 不再是「已播完」，恢复续播落盘
+        if duration <= 0 || target < duration - 2 { hasFinishedPlayback = false }
         isScrubbing = false
         pendingSeek = target
         engine.seek(to: target, precise: true)
@@ -1198,6 +1201,15 @@ struct LNVideoView: View {
             guard !Task.isCancelled else { return }
             pendingSeek = nil
         }
+    }
+
+    /// 续播落盘统一入口：播完后一律不写。`.ended` 已清存档，退出路径再写
+    /// 片尾位置会把存档复活，下次打开直接停在结尾。
+    private func persistPlaybackPosition(seconds: Double? = nil) {
+        guard !hasFinishedPlayback else { return }
+        let value = seconds ?? current
+        guard value > 0 else { return }
+        LNReadingTracker.savePlayback(source: source, path: item.path, seconds: value)
     }
 
     private func togglePlayback(_ engine: LNAetherEngine, fullscreen: Bool) {
@@ -1314,6 +1326,7 @@ struct LNVideoView: View {
     private func apply(url newURL: URL, headers newHeaders: [String: String]) {
         url = newURL
         streamHeaders = newHeaders
+        hasFinishedPlayback = false
         resumeSeconds = LNReadingTracker.playbackSeconds(source: source, path: item.path) ?? 0
         lastPersistedBucket = (resumeSeconds / 5).rounded(.down) * 5
         current = resumeSeconds
@@ -1377,6 +1390,7 @@ struct LNVideoView: View {
                     isPlaying = false
                     hideTask?.cancel()
                     controlsVisible = true
+                    hasFinishedPlayback = true
                     LNReadingTracker.clearPlayback(source: source, path: item.path)
                 case .loading:
                     isPlaying = false
@@ -1388,6 +1402,8 @@ struct LNVideoView: View {
             created.onTimeChange = { time, total in
                 guard total > 0, total.isFinite else { return }
                 duration = total
+                // 播完后重播（位置回到片中）才恢复续播落盘
+                if hasFinishedPlayback, time < total - 2 { hasFinishedPlayback = false }
 
                 // 拖动中：手指说了算，引擎的推进不能覆盖游标位置
                 if isScrubbing { return }
@@ -1406,7 +1422,7 @@ struct LNVideoView: View {
                 let bucket = (time / 5).rounded(.down) * 5
                 if time > 0, bucket > lastPersistedBucket + 4.9 {
                     lastPersistedBucket = bucket
-                    LNReadingTracker.savePlayback(source: source, path: item.path, seconds: time)
+                    persistPlaybackPosition(seconds: time)
                 }
             }
             engine = created
@@ -1440,9 +1456,7 @@ struct LNVideoView: View {
         hudTask?.cancel()
         pressTask?.cancel()
 
-        if current > 0 {
-            LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
-        }
+        persistPlaybackPosition()
 
         engine.pause()
         isPlaying = false
@@ -1471,9 +1485,7 @@ struct LNVideoView: View {
         seekHintTask?.cancel()
         pressTask?.cancel()
 
-        if current > 0 {
-            LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
-        }
+        persistPlaybackPosition()
 
         engine?.stop()
         engine = nil
@@ -1719,7 +1731,7 @@ struct LNVideoView: View {
     /// 先把「此刻」写进续播存档，`apply` 才不会把位置拉回上一次落盘点。
     private func reloadDeclaring(subtitle file: URL) {
         guard let currentURL = url else { return }
-        LNReadingTracker.savePlayback(source: source, path: item.path, seconds: current)
+        persistPlaybackPosition()
         selectedSubtitle = file
         DiagnosticLog.shared.record(.info, category: "播放器",
                                     message: "切换字幕需重新装载：\(file.lastPathComponent)")

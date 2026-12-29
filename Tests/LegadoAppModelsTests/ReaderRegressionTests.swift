@@ -248,6 +248,23 @@ struct ReaderRegressionTests {
         #expect(model.scrollRevision == revision)
     }
 
+    @Test func initialIndexResolvesChapterIndexFieldNotArrayPosition() {
+        // initialIndex / durChapterIndex 是 chapter.index 字段值，不是数组下标：
+        // 字段与下标不一致（有卷/重排）时必须按字段定位，否则开错章。
+        var book = Book(bookUrl: "demo://reordered", name: "书", origin: "local")
+        book.durChapterIndex = 30
+        book.durChapterPos = 7
+        let chapters = [
+            BookChapter(url: "demo://a", title: "甲", bookUrl: book.bookUrl, index: 10),
+            BookChapter(url: "demo://b", title: "乙", bookUrl: book.bookUrl, index: 20),
+            BookChapter(url: "demo://c", title: "丙", bookUrl: book.bookUrl, index: 30)
+        ]
+        let model = ReaderViewModel(demoBook: book, chapters: chapters, initialIndex: 30, content: "正文")
+        #expect(model.currentIndex == 2)
+        #expect(model.currentChapter?.title == "丙")
+        #expect(model.requestedPosition == 7)
+    }
+
     @Test func genuinelyEmptyChaptersDoNotBecomeFailuresOrArtificialBlankScreens() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -42,6 +42,10 @@ enum LNScanner {
 
     /// 带并发上限的 map。外网 NAS 上每个目录一次 PROPFIND，
     /// 串行遍历 N 个目录就是 N 个 RTT；限流并发后降到 N/4。
+    ///
+    /// 部分失败容错：单个目录读失败只跳过该项，不拖垮整次扫描；
+    /// 全部失败才抛第一个错误（NAS 掉线时仍要报错，不能装作空库）。
+    /// 取消不吞：CancellationError 照常上抛。
     private static func mapConcurrent<T: Sendable, U: Sendable>(
         _ items: [T],
         limit: Int = scanConcurrency,
@@ -49,21 +53,43 @@ enum LNScanner {
     ) async throws -> [U] {
         guard !items.isEmpty else { return [] }
         var values = [U?](repeating: nil, count: items.count)
+        var failures: [Int: String] = [:]
+        var cancelled = false
         var index = 0
-        try await withThrowingTaskGroup(of: (Int, U).self) { group in
+        await withTaskGroup(of: (Int, U?, String?, Bool).self) { group in
             func fill(_ n: Int) {
                 for _ in 0..<n where index < items.count {
                     let i = index
                     let item = items[i]
                     index += 1
-                    group.addTask { (i, try await operation(item)) }
+                    group.addTask {
+                        do {
+                            return (i, try await operation(item), nil, false)
+                        } catch is CancellationError {
+                            return (i, nil, nil, true)
+                        } catch {
+                            return (i, nil, error.localizedDescription, false)
+                        }
+                    }
                 }
             }
             fill(min(limit, items.count))
-            while let (i, value) = try await group.next() {
-                values[i] = value
+            while let (i, value, failure, wasCancelled) = await group.next() {
+                if wasCancelled {
+                    cancelled = true
+                } else if let failure {
+                    failures[i] = failure
+                } else {
+                    values[i] = value
+                }
                 fill(1)
             }
+        }
+        if cancelled || Task.isCancelled { throw CancellationError() }
+        if failures.count == items.count,
+           let first = failures.min(by: { $0.key < $1.key }) {
+            throw NSError(domain: "LNScanner", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: first.value])
         }
         return values.compactMap { $0 }
     }
@@ -260,13 +286,23 @@ enum LNScanner {
         let depth = folder.path.split(separator: "/").count
         guard depth < maxDepth else { return sortChapters(result) }
         let subdirs = nodes.filter { $0.isDirectory }
-        let nested: [[LNChapter]] = try await mapConcurrent(subdirs) { sub in
-            let children = try await loadChildren(sub)
-            return try await mediaChapters(in: sub, nodes: children,
-                                           loadChildren: loadChildren,
-                                           maxDepth: maxDepth, pdfEnabled: pdfEnabled,
-                                           videoEnabled: videoEnabled,
-                                           imageLabel: imageLabel)
+        let nested: [[LNChapter]]
+        do {
+            nested = try await mapConcurrent(subdirs) { sub in
+                let children = try await loadChildren(sub)
+                return try await mediaChapters(in: sub, nodes: children,
+                                               loadChildren: loadChildren,
+                                               maxDepth: maxDepth, pdfEnabled: pdfEnabled,
+                                               videoEnabled: videoEnabled,
+                                               imageLabel: imageLabel)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // 子目录全读失败、但本层已有章节（图片话/PDF/视频）时保留本层结果，
+            // 不因下层一处故障把整本书扫没；本层也空才把错误抛给上层。
+            guard !result.isEmpty else { throw error }
+            nested = []
         }
         for chapters in nested { result += chapters }
         return sortChapters(result)

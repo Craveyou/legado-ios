@@ -178,10 +178,21 @@ enum LNReadingTracker {
     }
 
     /// 记录一次书籍章打开（LNChapterListView 点章 / 恢复页进章 / 阅读页翻章）
-    static func recordBook(source: any LNLibrarySource, book: LNBook, chapter: LNChapter) {
+    ///
+    /// `chapters` 传调用方扫到的完整章节表：列书阶段的 book 是 chapters 为空的
+    /// 书壳（L0），只用 book.chapters 算章序会得到 chapterTotal=0，
+    /// 继续阅读卡片的 chapterProgress 恒为 nil。
+    static func recordBook(source: any LNLibrarySource, book: LNBook, chapter: LNChapter,
+                           chapters: [LNChapter]? = nil) {
         let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
+        let allChapters: [LNChapter]
+        if let chapters, !chapters.isEmpty {
+            allChapters = chapters
+        } else {
+            allChapters = book.chapters
+        }
         // b113：连同章序写入，继续阅读卡片据此显示进度条
-        let chapterIndex = book.chapters.firstIndex { $0.path == chapter.path } ?? 0
+        let chapterIndex = allChapters.firstIndex { $0.path == chapter.path }
         let record = LNReadingRecord(
             scope: scope.rawValue,
             category: book.category.rawValue,
@@ -199,7 +210,7 @@ enum LNReadingTracker {
             playbackTime: nil,
             coverPath: nil,
             chapterIndex: chapterIndex,
-            chapterTotal: book.chapters.count
+            chapterTotal: allChapters.isEmpty ? nil : allChapters.count
         )
         save(record, scope: scope)
     }
@@ -359,6 +370,15 @@ enum LNReadingTracker {
         var all = UserDefaults.standard.dictionary(forKey: playbackStoreKey) as? [String: Double] ?? [:]
         all[key(source, path)] = nil
         UserDefaults.standard.set(all, forKey: playbackStoreKey)
+
+        // 同步清最近记录里的 playbackTime：只清字典的话，继续阅读记录仍带着
+        // 片尾秒数，与「播完清存档」的语义不一致。
+        let scope: LNReadingScope = source is LNLocalSource ? .local : .nas
+        if var record = recent(scope),
+           record.bookPath == path || record.chapterPath == path || record.playbackPath == path {
+            record.playbackTime = nil
+            save(record, scope: scope)
+        }
     }
 }
 
@@ -446,7 +466,9 @@ final class LNScanCache {
 
     private func isFresh(_ time: Date?, ttl: TimeInterval) -> Bool {
         guard let time else { return false }
-        return Date().timeIntervalSince(time) < Self.ttl
+        // 用调用方传入的分级 ttl（电影/短剧 300s、漫画/整理 120s），
+        // 不能恒用 Self.ttl，否则分级形同虚设。
+        return Date().timeIntervalSince(time) < ttl
     }
 
     // MARK: 缓存键

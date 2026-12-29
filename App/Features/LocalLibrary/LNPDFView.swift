@@ -42,11 +42,25 @@ final class LNPDFRenderer: @unchecked Sendable {
     }
 
     private func documentLocked(_ url: URL) -> PDFDocument? {
-        if let cached = documents[url.path] { return cached }
+        // 键含文件版本（大小+修改时间）：同路径 PDF 被替换后不返回旧文档。
+        let key = Self.cacheKey(url)
+        if let cached = documents[key] { return cached }
         guard let doc = PDFDocument(url: url) else { return nil }
+        // 同路径旧版本条目一并清掉，避免新旧两份文档同时驻留
+        documents = documents.filter { !$0.key.hasPrefix(url.path + "|") }
         if documents.count > 3 { documents.removeAll() }
-        documents[url.path] = doc
+        documents[key] = doc
         return doc
+    }
+
+    private static func cacheKey(_ url: URL) -> String {
+        guard url.isFileURL,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value else {
+            return url.path + "|"
+        }
+        let modified = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(url.path)|\(size)|\(modified)"
     }
 }
 

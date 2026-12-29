@@ -144,7 +144,9 @@ struct ReaderView: View {
 
     var body: some View {
         if usesEPUBLayout, book.origin == "local", URL(string: book.bookUrl)?.pathExtension.lowercased() == "epub" {
-            EPUBReaderView(book: book, chapters: model.chapters, initialIndex: model.currentIndex)
+            EPUBReaderView(book: book, chapters: model.chapters,
+                           // EPUB 侧 initialIndex 是 chapter.index 字段值，不能传数组下标 currentIndex
+                           initialIndex: model.currentChapter?.index ?? book.durChapterIndex)
         } else {
             textReaderBody
         }

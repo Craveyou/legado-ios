@@ -397,15 +397,18 @@ struct LNMovieListView: View {
 
     // MARK: - 封面磁盘缓存
 
-    /// 封面磁盘缓存路径：Caches/ln-posters/<rootID+路径的稳定哈希>.<扩展名>。
+    /// 封面磁盘缓存路径：Caches/ln-posters/<rootID+路径+大小的稳定哈希>.<扩展名>。
     /// NAS 的 download 每次都建新 UUID 临时目录且无缓存，这里落一份固定副本，
-    /// 二次进页面零下载。
-    nonisolated private static func cachedCoverURL(rootID: String, remotePath: String, ext: String) -> URL {
+    /// 二次进页面零下载。键含文件大小：封面被替换（大小变化）时不会命中旧缓存；
+    /// LNNode 没有修改时间，同大小替换仍可能命中旧图（已知限制）。
+    nonisolated private static func cachedCoverURL(rootID: String, remotePath: String,
+                                                   ext: String, size: Int64) -> URL {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ln-posters", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let suffix = ext.isEmpty ? "img" : ext
-        return dir.appendingPathComponent(stableHash(rootID + "/" + remotePath) + "." + suffix)
+        let key = rootID + "/" + remotePath + "|" + String(size)
+        return dir.appendingPathComponent(stableHash(key) + "." + suffix)
     }
 
     /// djb2 稳定哈希：String.hashValue 每次启动都变，不能用；无需 crypto 强度
@@ -493,7 +496,7 @@ struct LNMovieListView: View {
                     guard let coverNode = byBase[base] else { continue }
                     group.addTask {
                         let ext = (coverNode.name as NSString).pathExtension.lowercased()
-                        let target = Self.cachedCoverURL(rootID: rootID, remotePath: coverNode.path, ext: ext)
+                        let target = Self.cachedCoverURL(rootID: rootID, remotePath: coverNode.path, ext: ext, size: coverNode.size)
                         let local: URL
                         if FileManager.default.fileExists(atPath: target.path) {
                             local = target
@@ -944,7 +947,7 @@ struct LNChapterListView: View {
             } else {
                 Button {
                     // b88：写入 LN「继续阅读」记录（合集 / NAS Tab 各自显示）
-                    LNReadingTracker.recordBook(source: source, book: book, chapter: chapter)
+                    LNReadingTracker.recordBook(source: source, book: book, chapter: chapter, chapters: chapters)
                     nav.current = chapter
                     showReader = true
                 } label: {
