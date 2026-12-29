@@ -21,6 +21,30 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
     /// just by knowing the handler name.
     private var installedScriptIDs: Set<UUID> = []
 
+    /// Bumped on every main-frame navigation (see `installScripts`).
+    /// A GM_xmlhttpRequest captures the generation it was issued in and
+    /// its response is only delivered if that generation is still
+    /// current, so a slow response can never land in the document the
+    /// user has since navigated to (where `window.__lnXHR` would be a
+    /// different page's function, possibly a different origin's).
+    private var navigationGeneration = 0
+
+    /// Per-script bridge secret, generated once per runtime session and
+    /// embedded only inside that script's injected closure. Every
+    /// bridge message must carry it (the injected `__lnPost` adds it),
+    /// so page JS — or another userscript — that merely learns a
+    /// script's UUID cannot forge GM_* calls (setValue/deleteValue/xhr)
+    /// in its name. Kept stable across navigations within the session
+    /// so a back/forward-cache restore, whose document still holds the
+    /// old closure, keeps working; it is never exposed to the page.
+    private var bridgeTokens: [UUID: String] = [:]
+
+    /// Name of the page-global XHR response dispatcher. Randomized per
+    /// runtime session so page JS cannot pre-plant or guess it (the
+    /// fixed `__lnXHR` name could be planted before a document-end
+    /// script ran, or overwritten afterwards to intercept responses).
+    private let xhrCallbackName = "__lnXHR_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+
     /// Upper bound for a GM_xmlhttpRequest response body.
     private static let maxXHRResponseBytes = 32 * 1024 * 1024
 
@@ -40,6 +64,17 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
     func installScripts(for url: URL, in webView: WKWebView) {
         // about:blank 是初始空文档，在上面注入会让脚本白白跑一次
         // （脚本往往在这时就把「已初始化」标志置上，导致真实页面里被自己的防重逻辑挡掉）
+        // A main-frame navigation to a new document invalidates XHR
+        // responses still in flight for the previous one, including
+        // about:blank. A fragment-only (anchor) navigation keeps the
+        // same document — and its callbacks — so it must not bump.
+        // A same-URL reload also compares equal here and does not
+        // bump; that is safe because request IDs are random and the
+        // reloaded document's callback registry has no entry for the
+        // old ID, so a late response dispatches to nothing.
+        if !Self.isSameDocumentURL(url, webView.url) {
+            navigationGeneration += 1
+        }
         if url.absoluteString == "about:blank" {
             installedScriptIDs = []
             return
@@ -87,6 +122,13 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
     /// 生成「GM 桥 + 用户脚本」的完整源码
     private func makeSource(for script: LNUserscript) -> String {
         let id = script.id.uuidString
+        let token: String
+        if let existing = bridgeTokens[script.id] {
+            token = existing
+        } else {
+            token = UUID().uuidString + UUID().uuidString
+            bridgeTokens[script.id] = token
+        }
         let storeLiteral = store.gmStoreLiteral(scriptID: script.id)
         let name = Self.jsonString(script.name)
         let version = Self.jsonString(script.version)
@@ -95,9 +137,14 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
         return """
         (function(){
         var __lnId = \(Self.jsonString(id));
+        var __lnToken = \(Self.jsonString(token));
         var __lnSourceTag = \(Self.jsonString(Self.sourceTag(id)));
         var __lnBridge = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(Self.messageHandlerName)) || null;
-        function __lnPost(payload){ try { if (__lnBridge) { __lnBridge.postMessage(payload); } } catch (e) {} }
+        function __lnPost(payload){
+          try {
+            if (__lnBridge) { payload.token = __lnToken; __lnBridge.postMessage(payload); }
+          } catch (e) {}
+        }
         var __gmStore = \(storeLiteral);
         function GM_getValue(key, defaultValue){
           key = String(key);
@@ -128,24 +175,60 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
             console.log.apply(console, args);
           } catch (e) {}
         }
+        // One dispatcher + callback registry shared by every injected
+        // script. Previously each script assigned its own
+        // `window.__lnXHR` closing over its own callback table, so the
+        // last script injected overwrote the dispatcher and earlier
+        // scripts' GM_xmlhttpRequest callbacks never fired. The first
+        // script installs the dispatcher (non-writable, non-enumerable,
+        // under a per-session random name page JS cannot guess or
+        // pre-plant); later scripts reuse its registry. Redefinition
+        // attempts by later scripts — or by the page — fail silently.
+        var __lnXhrName = \(Self.jsonString(xhrCallbackName));
+        var __lnXhrCallbacks = null;
+        try {
+          var __lnExisting = window[__lnXhrName];
+          if (__lnExisting && __lnExisting.__lnCallbacks) {
+            __lnXhrCallbacks = __lnExisting.__lnCallbacks;
+          } else {
+            __lnXhrCallbacks = Object.create(null);
+            var __lnDispatch = function(reqId, payload){
+              var details = __lnXhrCallbacks[reqId];
+              if (!details) { return; }
+              delete __lnXhrCallbacks[reqId];
+              try {
+                if (payload && payload.error) {
+                  if (details.onerror) { details.onerror(payload); }
+                } else {
+                  if (details.onload) { details.onload(payload); }
+                  if (details.onreadystatechange) { details.onreadystatechange(payload); }
+                }
+              } catch (e) {}
+            };
+            __lnDispatch.__lnCallbacks = __lnXhrCallbacks;
+            Object.defineProperty(window, __lnXhrName, {
+              value: __lnDispatch, writable: false, configurable: false, enumerable: false
+            });
+            // Back/forward-cache restore: callbacks registered by the
+            // pre-navigation document must not fire into the restored
+            // one (native side drops those responses too); clear the
+            // registry so they cannot accumulate or be replayed.
+            window.addEventListener('pageshow', function(ev){
+              if (ev && ev.persisted) {
+                for (var k in __lnXhrCallbacks) { delete __lnXhrCallbacks[k]; }
+              }
+            });
+          }
+        } catch (e) {
+          if (!__lnXhrCallbacks) { __lnXhrCallbacks = Object.create(null); }
+        }
         var __lnXhrSeq = 0;
-        var __lnXhrCallbacks = {};
-        window.__lnXHR = function(reqId, payload){
-          var details = __lnXhrCallbacks[reqId];
-          if (!details) { return; }
-          delete __lnXhrCallbacks[reqId];
-          try {
-            if (payload && payload.error) {
-              if (details.onerror) { details.onerror(payload); }
-            } else {
-              if (details.onload) { details.onload(payload); }
-              if (details.onreadystatechange) { details.onreadystatechange(payload); }
-            }
-          } catch (e) {}
-        };
         function GM_xmlhttpRequest(details){
           details = details || {};
-          var reqId = 'r' + (++__lnXhrSeq) + '_' + Date.now();
+          // Unique across scripts sharing the registry, not just within
+          // this closure (seq + timestamp alone collided between scripts).
+          var reqId = 'r' + (++__lnXhrSeq) + '_' + Date.now() + '_' +
+                      Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
           __lnXhrCallbacks[reqId] = details;
           __lnPost({
             op:'xhr',
@@ -157,7 +240,7 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
             data:(details.data == null ? null : String(details.data)),
             timeout:(Number(details.timeout) || 0)
           });
-          return { abort: function(){ __lnPost({op:'xhrAbort', reqId:reqId}); } };
+          return { abort: function(){ __lnPost({op:'xhrAbort', script:__lnId, reqId:reqId}); } };
         }
         function GM_notification(details){
           try { console.log('[userscript] notification: ' + ((details && details.text) || '')); } catch (e) {}
@@ -316,6 +399,18 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
         """
     }
 
+    /// Same URL ignoring the fragment (anchor navigation / reload).
+    private static func isSameDocumentURL(_ lhs: URL, _ rhs: URL?) -> Bool {
+        guard let rhs else { return false }
+        func stripped(_ url: URL) -> String {
+            guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            else { return url.absoluteString }
+            components.fragment = nil
+            return components.string ?? url.absoluteString
+        }
+        return stripped(lhs) == stripped(rhs)
+    }
+
     /// 单个脚本的 sourceURL 标记，用于把异步错误认领回具体脚本
     nonisolated static func sourceTag(_ id: String) -> String {
         "ln-userscript-" + id + ".js"
@@ -335,16 +430,21 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
 
         let scriptID = (body["script"] as? String).flatMap { UUID(uuidString: $0) }
 
-        // Source validation: the claimed script must exist and be enabled,
+        // Source validation: the message must carry the per-script
+        // bridge token that only that script's injected closure knows
+        // (a bare script UUID is not proof — page JS or another script
+        // could learn it), the claimed script must exist and be enabled,
         // and the sending frame must be either the main frame this script
         // was injected into (covers SPA path changes after injection), or
         // a frame whose URL matches the script's @match/@include (covers
         // matching subframes and back/forward-cache restores). Everything
         // else — ordinary page JS, cross-origin iframes, forged script
-        // IDs — is dropped. xhrAbort carries no script ID and is a no-op
-        // below, so it needs no exception here.
+        // IDs — is dropped.
         guard let scriptID,
-              let script = store.scripts.first(where: { $0.id == scriptID && $0.isEnabled })
+              let script = store.scripts.first(where: { $0.id == scriptID && $0.isEnabled }),
+              let expectedToken = bridgeTokens[scriptID],
+              let providedToken = body["token"] as? String,
+              providedToken == expectedToken
         else { return }
         let frame = message.frameInfo
         let frameURL = frame.request.url
@@ -409,6 +509,9 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
     /// 代替页面发请求：WKWebView 里的 fetch 受同源策略限制，
     /// GM_xmlhttpRequest 必须走原生 URLSession 才能跨域。
     private func performXHR(_ body: [String: Any], script: LNUserscript, frameURL: URL?) {
+        // The document generation this request belongs to; responses
+        // are dropped if the user navigates before they arrive.
+        let generation = navigationGeneration
         guard let reqId = body["reqId"] as? String,
               let urlString = body["url"] as? String,
               let url = URL(string: urlString) else { return }
@@ -417,7 +520,7 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
         // schemes through URLSession on a page's behalf.
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let targetHost = url.host?.lowercased(), !targetHost.isEmpty else {
-            deliverXHRError(reqId: reqId, message: "GM_xmlhttpRequest 只允许 http/https 地址")
+            deliverXHRError(reqId: reqId, generation: generation, message: "GM_xmlhttpRequest 只允许 http/https 地址")
             return
         }
         // @connect allowlist, when the script declares one. The frame's own
@@ -428,7 +531,7 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
         if !connects.isEmpty,
            targetHost != frameURL?.host?.lowercased(),
            !connects.contains(where: { Self.connectEntry($0, allows: targetHost) }) {
-            deliverXHRError(reqId: reqId, message: "GM_xmlhttpRequest 目标域名不在脚本 @connect 白名单内：\(targetHost)")
+            deliverXHRError(reqId: reqId, generation: generation, message: "GM_xmlhttpRequest 目标域名不在脚本 @connect 白名单内：\(targetHost)")
             return
         }
 
@@ -485,9 +588,9 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
                     }
                     payload["responseHeaders"] = flattened
                 }
-                self.deliverXHR(reqId: reqId, payload: payload)
+                self.deliverXHR(reqId: reqId, generation: generation, payload: payload)
             } catch {
-                self.deliverXHR(reqId: reqId, payload: [
+                self.deliverXHR(reqId: reqId, generation: generation, payload: [
                     "readyState": 4,
                     "status": 0,
                     "statusText": "",
@@ -498,8 +601,8 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func deliverXHRError(reqId: String, message: String) {
-        deliverXHR(reqId: reqId, payload: [
+    private func deliverXHRError(reqId: String, generation: Int, message: String) {
+        deliverXHR(reqId: reqId, generation: generation, payload: [
             "readyState": 4,
             "status": 0,
             "statusText": "",
@@ -544,13 +647,18 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
         return host == value || host.hasSuffix("." + value)
     }
 
-    private func deliverXHR(reqId: String, payload: [String: Any]) {
+    private func deliverXHR(reqId: String, generation: Int, payload: [String: Any]) {
         guard let webView else { return }
+        // The requesting document is gone (user navigated): drop the
+        // response instead of evaluating it into whatever page is
+        // loaded now.
+        guard generation == navigationGeneration else { return }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
         let safeId = Self.jsonString(reqId)
-        let script = "window.__lnXHR && window.__lnXHR(\(safeId), \(json));"
+        let safeName = Self.jsonString(xhrCallbackName)
+        let script = "window[\(safeName)] && window[\(safeName)](\(safeId), \(json));"
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
 

@@ -10,6 +10,8 @@ final class LNUserscriptStore: ObservableObject {
     static let shared = LNUserscriptStore()
 
     @Published private(set) var scripts: [LNUserscript] = []
+    /// 脚本文件损坏（已备份保留）时的人话提示，脚本列表页顶部展示。
+    @Published private(set) var loadError: String?
 
     private let fileURL: URL
     private let defaults: UserDefaults
@@ -28,10 +30,31 @@ final class LNUserscriptStore: ObservableObject {
     // MARK: 读写脚本
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL) else { return }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        scripts = (try? decoder.decode([LNUserscript].self, from: data)) ?? []
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? decoder.decode([LNUserscript].self, from: data) {
+            scripts = decoded
+            return
+        }
+        // 文件在但读不出/解不出：绝不静默当作「没有脚本」——下一次 persist()
+        // 就会把原文件整份覆盖，脚本再也找不回来。先原样备份再露出错误；
+        // 之后新增脚本写的是新文件，备份不受影响。
+        let backup = Self.corruptBackupURL(for: fileURL)
+        try? FileManager.default.copyItem(at: fileURL, to: backup)
+        loadError = "油猴脚本数据文件损坏，原文件已备份为 \(backup.lastPathComponent) 并保留，"
+            + "没有被清空。当前列表可能不完整，备份文件可用于人工恢复。"
+        scripts = []
+    }
+
+    /// 损坏文件备份名：优先 `scripts.json.corrupt`，已被占用时加时间戳，
+    /// 保证不覆盖更早的一份备份。
+    private static func corruptBackupURL(for fileURL: URL) -> URL {
+        let plain = fileURL.appendingPathExtension("corrupt")
+        guard FileManager.default.fileExists(atPath: plain.path) else { return plain }
+        let stamp = Int(Date().timeIntervalSince1970)
+        return fileURL.appendingPathExtension("corrupt-\(stamp)")
     }
 
     private func persist() {
@@ -123,10 +146,48 @@ final class LNUserscriptStore: ObservableObject {
         defaults.dictionary(forKey: gmDefaultsKey(scriptID)) as? [String: String] ?? [:]
     }
 
-    /// 写入一个值。json 是 JS 侧 `JSON.stringify(value)` 的结果。
+    /// Bounds for one GM value. Generous versus real scripts, but a
+    /// forged/looping writer must not be able to bloat UserDefaults
+    /// (which is loaded whole) without limit.
+    private static let maxGMKeyLength = 1024
+    private static let maxGMValueBytes = 8 * 1024 * 1024
+
+    /// Canonical form of a GM value's JSON text, or nil if it is not
+    /// valid JSON. The stored text is later spliced verbatim into the
+    /// injected script source (`var __gmStore = {"k": <json>}`), so
+    /// anything that is not strictly JSON — e.g. `0}; evil();//` sent
+    /// by a forged bridge message — would become persistent code
+    /// executed on every future injection. Parsing and re-serializing
+    /// here guarantees only a JSON value can ever be stored/inlined.
+    /// Empty text is the JS side's `JSON.stringify(undefined)` case
+    /// and keeps its historical meaning of null.
+    nonisolated static func canonicalGMJSON(_ json: String) -> String? {
+        if json.isEmpty { return "null" }
+        guard json.utf8.count <= maxGMValueBytes,
+              let data = json.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data,
+                                                             options: [.fragmentsAllowed])
+        else { return nil }
+        // JSONSerialization only serializes array/dictionary roots, so
+        // wrap scalars (the common GM value: string/number/bool/null)
+        // in an array, serialize, and strip the brackets back off.
+        guard let wrapped = try? JSONSerialization.data(withJSONObject: [parsed]),
+              var text = String(data: wrapped, encoding: .utf8),
+              text.hasPrefix("["), text.hasSuffix("]")
+        else { return nil }
+        text.removeFirst()
+        text.removeLast()
+        return text
+    }
+
+    /// 写入一个值。json 是 JS 侧 `JSON.stringify(value)` 的结果，
+    /// 但桥消息可被伪造，所以落盘前必须校验并规范化（见上）。
+    /// 校验不过的值直接丢弃，不落盘。
     func setGMValue(scriptID: UUID, key: String, json: String) {
+        guard key.count <= Self.maxGMKeyLength,
+              let canonical = Self.canonicalGMJSON(json) else { return }
         var values = gmValues(scriptID: scriptID)
-        values[key] = json
+        values[key] = canonical
         defaults.set(values, forKey: gmDefaultsKey(scriptID))
     }
 
@@ -141,14 +202,15 @@ final class LNUserscriptStore: ObservableObject {
     }
 
     /// 注入用的 JSON 对象字面量：`{"k1":<json1>,"k2":<json2>}`
-    /// 直接拼 JSON 文本，避免把 [String: Any] 再序列化一次出错。
+    /// 每个值拼入前再规范化一次：写入口已校验，但旧版本落盘的
+    /// 毒化值（非 JSON 文本）若直接拼接会在每次注入时执行，
+    /// 这里把校验不过的条目丢弃，相当于自愈清理。
     func gmStoreLiteral(scriptID: UUID) -> String {
         let values = gmValues(scriptID: scriptID)
         guard !values.isEmpty else { return "{}" }
-        let pairs = values.map { key, json -> String in
-            let safeKey = Self.jsonString(key)
-            let safeValue = json.isEmpty ? "null" : json
-            return "\(safeKey):\(safeValue)"
+        let pairs = values.compactMap { key, json -> String? in
+            guard let safeValue = Self.canonicalGMJSON(json) else { return nil }
+            return "\(Self.jsonString(key)):\(safeValue)"
         }
         return "{" + pairs.joined(separator: ",") + "}"
     }
