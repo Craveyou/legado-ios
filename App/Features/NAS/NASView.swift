@@ -18,6 +18,13 @@ struct NASView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
+                if let loadError = store.loadError {
+                    Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 26)
+                        .padding(.bottom, 12)
+                }
                 if store.connections.isEmpty {
                     emptyState
                 } else {
@@ -169,6 +176,8 @@ struct FeiniuConnectionFormView: View {
     /// 正在浏览哪个分类的目录（nil = 没在浏览）
     @State private var browsingCategory: LNCategory?
     @State private var testing = false
+    @State private var confirmingTrustReset = false
+    @State private var trustResetDone = false
     @State private var testResult: String?
     @State private var errorMessage: String?
 
@@ -348,6 +357,34 @@ struct FeiniuConnectionFormView: View {
                 } footer: {
                     Text("会依次测试内网 SMB 与外网 WebDAV，显示当前可用的链路。连接参数仅保存在本机。")
                 }
+
+                if connection != nil {
+                    Section {
+                        Button("重置证书信任", role: .destructive) {
+                            confirmingTrustReset = true
+                        }
+                        if trustResetDone {
+                            Label("已重置，下次连接将重新记录 NAS 证书指纹", systemImage: "checkmark.circle.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(.green)
+                        }
+                    } footer: {
+                        Text("保存连接不会重置证书信任。只有确认 NAS 已更换证书、且连接因证书不一致被拒绝时，才需要在这里手动重置。")
+                    }
+                }
+            }
+            .confirmationDialog("重置证书信任？", isPresented: $confirmingTrustReset, titleVisibility: .visible) {
+                Button("重置", role: .destructive) {
+                    if let connection {
+                        // 已保存的 host 与表单里改过的 host 都清：测试连接用的是草稿地址
+                        store.resetCertificateTrust(for: connection)
+                        store.resetCertificateTrust(for: draft)
+                        trustResetDone = true
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将清除这台 NAS 已记录的证书指纹，下次连接会把当时呈现的证书当作可信并重新记录。请确认你现在连接的确实是自己的 NAS。")
             }
             .navigationTitle(connection == nil ? "添加飞牛 NAS" : "编辑连接")
             .navigationBarTitleDisplayMode(.inline)

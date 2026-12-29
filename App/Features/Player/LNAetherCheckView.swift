@@ -74,7 +74,10 @@ struct LNAetherCheckView: View {
                 ForEach(store.connections) { item in
                     Button {
                         connection = item
-                        path = item.webdavRootPath.isEmpty ? "/" : item.webdavRootPath
+                        // path 是共享根相对路径（与 SMB 同义），WebDAV 前缀（/nas 等）
+                        // 由 FeiniuWebDAV.list 内部映射。起点必须是 "/"，
+                        // 填 webdavRootPath 会被再加一层前缀变成 /nas/nas。
+                        path = "/"
                         Task { await reload() }
                     } label: {
                         HStack {
@@ -90,7 +93,7 @@ struct LNAetherCheckView: View {
 
             if connection != nil {
                 Section("目录 \(path)") {
-                    if path != "/", path != (connection?.webdavRootPath ?? "/") {
+                    if path != "/" {
                         Button("⬆︎ 上一级") {
                             let parent = (path as NSString).deletingLastPathComponent
                             path = parent.isEmpty ? "/" : parent
@@ -129,10 +132,16 @@ struct LNAetherCheckView: View {
         }
         .navigationTitle("Aether 自检")
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            // 离开自检页必须停播：引擎是 @State 持有的，不停会继续出声/耗流量，
+            // 且返回页面后旧引擎状态与界面脱节。
+            engine?.stop()
+            engine = nil
+        }
         .task {
             if connection == nil, let first = store.connections.first {
                 connection = first
-                path = first.webdavRootPath.isEmpty ? "/" : first.webdavRootPath
+                path = "/"   // 共享根相对路径，理由同连接选择处
                 await reload()
             }
         }

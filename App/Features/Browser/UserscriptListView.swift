@@ -14,13 +14,24 @@ struct LNUserscriptListView: View {
     @State private var toast: String?
 
     var body: some View {
-        // 用 ZStack 而不是 Group：Group 内部 if/else 分支切换会重建子树。
-        ZStack {
-            if store.scripts.isEmpty {
-                emptyState
-            } else {
-                list
+        VStack(spacing: 0) {
+            if let loadError = store.loadError {
+                Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // 用 ZStack 而不是 Group：Group 内部 if/else 分支切换会重建子树。
+            ZStack {
+                if store.scripts.isEmpty {
+                    emptyState
+                } else {
+                    list
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(ReadingTheme.canvas.ignoresSafeArea())
         .navigationTitle("油猴脚本")

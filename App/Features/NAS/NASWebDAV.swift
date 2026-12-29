@@ -19,6 +19,9 @@ struct NASEntry: Identifiable, Hashable, Sendable {
     let name: String
     let isDirectory: Bool
     let size: Int64
+    /// 服务器报告的修改时间（WebDAV getlastmodified / SMB contentModificationDateKey）。
+    /// 拿不到时为 nil。下载缓存键用它 + size 区分同路径文件的不同版本。
+    var modifiedAt: Date? = nil
 }
 
 /// 服务器返回的文件名 → 本地文件名。entry.name 来自远端（恶意/被攻陷的 NAS
@@ -253,7 +256,7 @@ final class FeiniuTrustDelegate: NSObject, URLSessionTaskDelegate, @unchecked Se
                 completionHandler(.useCredential, URLCredential(trust: trust))
             } else {
                 shared.lock.lock()
-                shared.certificateNote = "证书与首次记录不一致（现 \(note ?? "?")），已拒绝连接。可能是中间人攻击；若确认是 NAS 换了证书，重新保存 NAS 连接即可重新信任"
+                shared.certificateNote = "证书与首次记录不一致（现 \(note ?? "?")），已拒绝连接。可能是中间人攻击；若确认是 NAS 换了证书，请在连接编辑页点「重置证书信任」后重试"
                 shared.lock.unlock()
                 completionHandler(.cancelAuthenticationChallenge, nil)
             }
@@ -267,7 +270,8 @@ final class FeiniuTrustDelegate: NSObject, URLSessionTaskDelegate, @unchecked Se
     /// TOFU 指纹存储键：按 host 分键 —— 内网 IP 与外网域名各存各的，切 host 不会互判"证书被换"（P4-B② 前提）。
     private static func pinKey(_ host: String) -> String { "nas.cert.pin." + host }
 
-    /// 逃生口：重置某 host 的 TOFU 信任。用户重新保存 NAS 连接时调用（NASConnection.upsert），
+    /// 逃生口：重置某 host 的 TOFU 信任。仅由用户显式触发（编辑页「重置证书信任」
+    /// 或删除连接），保存连接本身不再重置——否则每次编辑都重新「首次信任」，pin 形同虚设。
     /// 下次连接会重新走"首次信任"流程。不能远程触发，所以不影响防护强度。
     static func resetPinnedCertificate(host: String) {
         guard !host.isEmpty else { return }
@@ -410,7 +414,9 @@ enum FeiniuSMB {
             let resolvedPath = smbPath(entry[.pathKey] as? String, parent: path, name: name)
             let isDirectory = (entry[.fileResourceTypeKey] as? URLFileResourceType) == .directory
             let size = (entry[.fileSizeKey] as? NSNumber)?.int64Value ?? 0
-            return NASEntry(path: resolvedPath, name: name, isDirectory: isDirectory, size: size)
+            let modifiedAt = entry[.contentModificationDateKey] as? Date
+            return NASEntry(path: resolvedPath, name: name, isDirectory: isDirectory, size: size,
+                            modifiedAt: modifiedAt)
         }
     }
 
@@ -631,7 +637,8 @@ enum FeiniuWebDAV {
             guard !itemPath.isEmpty, itemPath != root else { return nil }  // 过滤目录自身
             guard let canonical = connection.canonicalPath(from: itemPath) else { return nil }
             let name = item.name.isEmpty ? (itemPath as NSString).lastPathComponent : item.name
-            return NASEntry(path: canonical, name: name, isDirectory: item.isDirectory, size: item.size)
+            return NASEntry(path: canonical, name: name, isDirectory: item.isDirectory, size: item.size,
+                            modifiedAt: item.modifiedAt)
         }
     }
 
@@ -667,8 +674,15 @@ enum FeiniuWebDAV {
         } else {
             task = session.downloadTask(with: try makeRequest(connection, method: "GET", path: connection.webdavPath(for: entry.path), host: host))
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            delegate.begin(task: task, resumeFile: resumeFile, target: target, continuation: continuation)
+        // 响应 Swift 任务取消：取消时直接 cancel 底层 downloadTask，
+        // delegate 会保存 resumeData 后以 CancellationError 收尾（断点保留，下次可续）。
+        // 没有这层时，调用方取消后下载仍在后台跑完整片文件才返回。
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                delegate.begin(task: task, resumeFile: resumeFile, target: target, continuation: continuation)
+            }
+        } onCancel: {
+            delegate.cancel()
         }
     }
 
@@ -973,9 +987,14 @@ final class FeiniuDownloadCache: @unchecked Sendable {
         manager.temporaryDirectory.appendingPathComponent("feiniu-manifest.json")
     }
 
-    /// 缓存键：连接 id + 共享内路径（同一条 NAS 连接上同一路径视为同一文件）
-    static func cacheKey(connection: FeiniuConnection, path: String) -> String {
-        connection.id.uuidString + "|" + path
+    /// 缓存键：连接 id + 共享内路径 + 文件版本（size + 修改时间）。
+    /// 只用路径时，NAS 上同路径文件被替换后仍命中旧缓存，最长 7 天（超期清理）
+    /// 内都拿到旧版本；带上版本后文件一变就是新键、重新下载。
+    /// 修改时间拿不到（nil）时退化为 size 区分：同大小替换仍可能命中旧缓存，
+    /// 这是服务器不报 mtime 时的固有限制。旧格式键的条目不再命中，按超期/孤儿回收。
+    static func cacheKey(connection: FeiniuConnection, entry: NASEntry) -> String {
+        let version = entry.modifiedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "-"
+        return connection.id.uuidString + "|" + entry.path + "|" + String(entry.size) + "|" + version
     }
 
     /// 命中且文件还在磁盘上 → 返回路径并刷新 lastAccess（下载复用）；
@@ -984,8 +1003,17 @@ final class FeiniuDownloadCache: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         startIfNeededLocked()
         var entries = loadManifestLocked()
-        guard let index = entries.firstIndex(where: { $0.key == key }),
-              manager.fileExists(atPath: entries[index].path) else { return nil }
+        guard let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
+        // 文件丢失或 0 字节（中断/错误页残留）都不是有效命中：
+        // 清掉条目与残文件，让调用方重新下载，而不是把空文件当成功返回。
+        let attrs = try? manager.attributesOfItem(atPath: entries[index].path)
+        let actualSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        guard actualSize > 0 else {
+            removeFiles(of: entries[index])
+            entries.remove(at: index)
+            saveManifestLocked(entries)
+            return nil
+        }
         entries[index].lastAccess = Date()
         saveManifestLocked(entries)
         return URL(fileURLWithPath: entries[index].path)
@@ -999,7 +1027,11 @@ final class FeiniuDownloadCache: @unchecked Sendable {
         let attrs = try? manager.attributesOfItem(atPath: url.path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
         entries.removeAll { $0.key == key }
-        entries.append(Entry(key: key, path: url.path, size: size, lastAccess: Date()))
+        // 0 字节不登记：多半是中断/错误残留，登记了下次会被当命中返回空文件。
+        // 真·空文件每次重新下载的代价可以忽略。
+        if size > 0 {
+            entries.append(Entry(key: key, path: url.path, size: size, lastAccess: Date()))
+        }
         saveManifestLocked(entries)
         enforceQuotaLocked()
     }
@@ -1088,6 +1120,8 @@ final class FeiniuDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
     private var continuation: CheckedContinuation<URL, Error>?
     private var resumeFile: URL?
     private var target: URL?
+    private var task: URLSessionDownloadTask?
+    private var cancelled = false
     private var finished = false
 
     /// 记好参数后启动任务（delegate 回调都在自己的串行队列上，状态由 lock 保护）。
@@ -1097,8 +1131,26 @@ final class FeiniuDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
         self.resumeFile = resumeFile
         self.target = target
         self.continuation = continuation
+        self.task = task
+        let alreadyCancelled = cancelled
         lock.unlock()
+        if alreadyCancelled {
+            // 取消先于 begin 到达（任务创建时已被取消）：不要启动下载，直接收尾，
+            // 否则 resume 一个已取消的 task 可能永远等不到 delegate 回调。
+            lock.lock(); finish(.failure(CancellationError())); lock.unlock()
+            return
+        }
         task.resume()
+    }
+
+    /// Swift 任务取消时调用：cancel 底层任务，收尾走 didCompleteWithError
+    /// （那里会保存 resumeData 保留断点）。begin 之前到达则只记标志。
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let task = self.task
+        lock.unlock()
+        task?.cancel()
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
@@ -1143,11 +1195,17 @@ final class FeiniuDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unche
            let resumeFile = resumeFile {
             // 中断但可续传：保存续传数据，下次重试自动断点续拉
             try? resumeData.write(to: resumeFile, options: .atomic)
-        } else if let resumeFile {
-            // 拿不到续传数据（404 / 参数错等），清掉旧数据防止下次用坏文件续传
+        } else if let resumeFile, (error as? URLError)?.code != .cancelled {
+            // 拿不到续传数据（404 / 参数错等），清掉旧数据防止下次用坏文件续传。
+            // 用户主动取消时不删：已有断点留给下次续传。
             try? FileManager.default.removeItem(at: resumeFile)
         }
-        finish(.failure(error))
+        // 取消统一报 CancellationError，调用方按 Swift 惯例判断即可
+        if (error as? URLError)?.code == .cancelled {
+            finish(.failure(CancellationError()))
+        } else {
+            finish(.failure(error))
+        }
     }
 
     private func finish(_ result: Result<URL, Error>) {
@@ -1339,7 +1397,7 @@ enum FeiniuNASService {
 
     static func download(_ connection: FeiniuConnection, entry: NASEntry) async throws -> URL {
         // P4：命中缓存直接复用（同路径重复下载不再整片重传），并刷新 LRU
-        let cacheKey = FeiniuDownloadCache.cacheKey(connection: connection, path: entry.path)
+        let cacheKey = FeiniuDownloadCache.cacheKey(connection: connection, entry: entry)
         if let hit = FeiniuDownloadCache.shared.cachedFile(key: cacheKey) { return hit }
 
         let smbReachable = await NASNetwork.canReachSMB(host: connection.smbHost, port: connection.smbPort)
@@ -1383,6 +1441,23 @@ final class PropfindParser: NSObject, XMLParserDelegate {
         var name = ""
         var isDirectory = false
         var size: Int64 = 0
+        var modifiedAt: Date?
+    }
+
+    /// getlastmodified 是 RFC 1123 日期（"Mon, 02 Jan 2006 15:04:05 GMT"）；
+    /// 个别服务器给 ISO8601，两种都试。解析失败为 nil，缓存键退化为 size 区分。
+    private static let rfc1123Formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter
+    }()
+
+    private static func parseModified(_ raw: String) -> Date? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let date = rfc1123Formatter.date(from: value) { return date }
+        return ISO8601DateFormatter().date(from: value)
     }
 
     var items: [Item] = []
@@ -1394,7 +1469,7 @@ final class PropfindParser: NSObject, XMLParserDelegate {
         switch local(elementName) {
         case "response":
             current = Item()
-        case "href", "displayname", "getcontentlength":
+        case "href", "displayname", "getcontentlength", "getlastmodified":
             activeField = local(elementName)
             text = ""
         case "collection":
@@ -1418,6 +1493,9 @@ final class PropfindParser: NSObject, XMLParserDelegate {
             activeField = nil
         case "getcontentlength":
             current?.size = Int64(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            activeField = nil
+        case "getlastmodified":
+            current?.modifiedAt = Self.parseModified(text)
             activeField = nil
         case "response":
             if let item = current { items.append(item) }

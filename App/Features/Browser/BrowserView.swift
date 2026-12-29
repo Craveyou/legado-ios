@@ -123,6 +123,8 @@ final class LNBrowserFavorites: ObservableObject {
     static let shared = LNBrowserFavorites()
 
     @Published private(set) var items: [LNBrowserFavorite] = []
+    /// 收藏文件损坏（已备份保留）时的人话提示，收藏页顶部展示。
+    @Published private(set) var loadError: String?
 
     private let fileURL: URL
 
@@ -138,12 +140,25 @@ final class LNBrowserFavorites: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("browser-favorites.json")
 
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([LNBrowserFavorite].self, from: data) {
-            items = decoded
-        } else {
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            // 首次启动：给默认入口并落盘
             items = Self.starter
             persist()
+        } else if let data = try? Data(contentsOf: fileURL),
+                  let decoded = try? JSONDecoder().decode([LNBrowserFavorite].self, from: data) {
+            items = decoded
+        } else {
+            // 文件在但损坏：绝不静默重置为默认收藏并覆盖原文件。
+            // 先原样备份、露出错误；内存里先给默认入口可用，
+            // 但不 persist——等用户真正增删收藏时才写新文件，备份始终保留。
+            let plain = fileURL.appendingPathExtension("corrupt")
+            let backup = FileManager.default.fileExists(atPath: plain.path)
+                ? fileURL.appendingPathExtension("corrupt-\(Int(Date().timeIntervalSince1970))")
+                : plain
+            try? FileManager.default.copyItem(at: fileURL, to: backup)
+            loadError = "收藏网址数据文件损坏，原文件已备份为 \(backup.lastPathComponent) 并保留，"
+                + "没有被清空。当前显示的是默认入口，备份文件可用于人工恢复。"
+            items = Self.starter
         }
     }
 
@@ -397,6 +412,13 @@ struct LNBrowserView: View {
     private var favoritesPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                if let loadError = favorites.loadError {
+                    Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
+                }
                 HStack(alignment: .firstTextBaseline) {
                     Text("收藏网址")
                         .font(.headline)

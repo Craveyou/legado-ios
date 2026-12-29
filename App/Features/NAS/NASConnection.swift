@@ -286,6 +286,9 @@ struct FeiniuConnectionV2: Decodable {
 @MainActor
 final class FeiniuConnectionStore: ObservableObject {
     @Published private(set) var connections: [FeiniuConnection] = []
+    /// 加载时发现损坏数据（已备份保留）时的人话提示，NAS 页面顶部展示。
+    /// 非 nil 表示连接列表可能不完整，绝不能当作「没有连接」静默处理。
+    @Published private(set) var loadError: String?
     private let defaults: UserDefaults
     private let key = "nas.feiniu.connections.v4"
     private let legacyKeys = ["nas.feiniu.connections.v3", "nas.feiniu.connections.v2", "nas.feiniu.connections.v1"]
@@ -295,9 +298,27 @@ final class FeiniuConnectionStore: ObservableObject {
         load()
     }
 
+    /// 损坏数据处置：原样备份到 `<原key>.corrupt-backup` 并露出错误，
+    /// 绝不静默清空/覆盖——备份里可能还有可人工恢复的连接配置。
+    /// 已有相同备份时不重复写；不同内容则覆盖备份为最新一份损坏数据。
+    private func preserveCorrupt(_ data: Data, sourceKey: String) {
+        guard !data.isEmpty else { return }
+        let backupKey = sourceKey + ".corrupt-backup"
+        if defaults.data(forKey: backupKey) != data {
+            defaults.set(data, forKey: backupKey)
+        }
+        loadError = "检测到损坏的 NAS 连接数据，原数据已备份保留、没有被清空。"
+            + "若下方连接列表不完整，请先不要删除重建，保留备份以便恢复。"
+    }
+
     private func load() {
-        if let data = defaults.data(forKey: key),
-           let decoded = try? JSONDecoder().decode([FeiniuConnection].self, from: data) {
+        if let data = defaults.data(forKey: key) {
+            guard let decoded = try? JSONDecoder().decode([FeiniuConnection].self, from: data) else {
+                // v4 损坏：先备份再尝试旧版数据恢复，persist() 覆盖 v4 时备份仍在。
+                preserveCorrupt(data, sourceKey: key)
+                loadLegacy()
+                return
+            }
             connections = decoded
             // 密码回填 / 迁移：JSON 里还有明文（旧版数据）说明还没迁过，
             // 以明文为准迁入 Keychain 后重写无密码版本；没有明文则从 Keychain 读。
@@ -323,9 +344,19 @@ final class FeiniuConnectionStore: ObservableObject {
             if hadPlaintext { persist() }
             return
         }
+        loadLegacy()
+    }
+
+    /// 旧版（v3/v2/v1）数据恢复。某代数据损坏时同样先备份再往下找，
+    /// 不能让 persist() 把唯一一份旧数据静默覆盖掉。
+    private func loadLegacy() {
         // v3：单地址。旧地址先同时填入内网/外网，用户可在编辑页改成各自的 IP / 域名。
-        if let data = defaults.data(forKey: "nas.feiniu.connections.v3"),
-           let old = try? JSONDecoder().decode([FeiniuConnectionV3].self, from: data) {
+        if let data = defaults.data(forKey: "nas.feiniu.connections.v3") {
+            guard let old = try? JSONDecoder().decode([FeiniuConnectionV3].self, from: data) else {
+                preserveCorrupt(data, sourceKey: "nas.feiniu.connections.v3")
+                loadLegacyV2()
+                return
+            }
             connections = old.map { item in
                 var value = FeiniuConnection()
                 value.id = item.id ?? UUID()
@@ -348,9 +379,16 @@ final class FeiniuConnectionStore: ObservableObject {
             persist()
             return
         }
+        loadLegacyV2()
+    }
+
+    private func loadLegacyV2() {
         for legacy in ["nas.feiniu.connections.v2", "nas.feiniu.connections.v1"] {
-            guard let data = defaults.data(forKey: legacy),
-                  let old = try? JSONDecoder().decode([FeiniuConnectionV2].self, from: data) else { continue }
+            guard let data = defaults.data(forKey: legacy) else { continue }
+            guard let old = try? JSONDecoder().decode([FeiniuConnectionV2].self, from: data) else {
+                preserveCorrupt(data, sourceKey: legacy)
+                continue
+            }
             connections = old.map { item in
                 var value = FeiniuConnection()
                 value.id = item.id ?? UUID()
@@ -395,21 +433,24 @@ final class FeiniuConnectionStore: ObservableObject {
     }
 
     func upsert(_ connection: FeiniuConnection) {
-        let old = connections.first(where: { $0.id == connection.id })
         if let index = connections.firstIndex(where: { $0.id == connection.id }) {
             connections[index] = connection
         } else {
             connections.append(connection)
         }
         persist()
-        // P4-D 逃生口：重新保存连接 = 重置 TOFU 证书信任。
-        // 用户场景是"NAS 换了证书，我确认要重新信任"——重新保存表单即重新走首次信任。
-        // 旧 host 一并重置，避免改地址后旧指纹残留。
-        var hosts = [connection.webdavHost, connection.smbHost]
-        if let old { hosts.append(old.webdavHost); hosts.append(old.smbHost) }
-        for host in Set(hosts) where !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            FeiniuTrustDelegate.resetPinnedCertificate(host: host)
-        }
+        // 证书 pin 不随保存重置：改个名称/端口/分类目录不该让 TOFU 信任失效，
+        // 否则每次编辑连接后下一次连接都重新「首次信任」，中间人换证也无从察觉。
+        // pin 按 host 分键，改地址后新 host 本就没有 pin、自然走首次信任；
+        // 旧 host 的 pin 保留，改回去仍是原来那台 NAS 的指纹。
+        // 真正换了证书时走显式逃生口：编辑页「重置证书信任」或删除连接重加。
+    }
+
+    /// 显式重置某条连接的证书信任（NAS 确认换了证书时由用户主动触发）。
+    /// 只清 pin，下次连接重新走首次信任并记录新指纹；连接配置本身不动。
+    func resetCertificateTrust(for connection: FeiniuConnection) {
+        FeiniuTrustDelegate.resetPinnedCertificate(host: connection.webdavHost)
+        FeiniuTrustDelegate.resetPinnedCertificate(host: connection.smbHost)
     }
 
     func delete(_ connection: FeiniuConnection) {
