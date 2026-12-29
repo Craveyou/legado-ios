@@ -149,8 +149,8 @@ final class LNUserscriptStore: ObservableObject {
     /// Bounds for one GM value. Generous versus real scripts, but a
     /// forged/looping writer must not be able to bloat UserDefaults
     /// (which is loaded whole) without limit.
-    private static let maxGMKeyLength = 1024
-    private static let maxGMValueBytes = 8 * 1024 * 1024
+    private nonisolated static let maxGMKeyLength = 1024
+    private nonisolated static let maxGMValueBytes = 8 * 1024 * 1024
 
     /// Canonical form of a GM value's JSON text, or nil if it is not
     /// valid JSON. The stored text is later spliced verbatim into the
