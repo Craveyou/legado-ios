@@ -402,3 +402,41 @@ private final class RecordingWebViewExecutor: SourceWebViewRequestExecuting, @un
         return response
     }
 }
+
+private actor RecordingStreamingTransport: StreamingHTTPTransport {
+    private let url: URL
+    private let chunksData: [Data]
+    private var recorded: [URLRequest] = []
+
+    init(url: URL, chunks: [Data]) {
+        self.url = url
+        self.chunksData = chunks
+    }
+
+    func data(for request: URLRequest) async throws -> HTTPResponse {
+        recorded.append(request)
+        return HTTPResponse(
+            data: chunksData.reduce(into: Data()) { $0.append($1) },
+            statusCode: 200,
+            headers: [:],
+            finalURL: url
+        )
+    }
+
+    func stream(for request: URLRequest) async throws -> HTTPStreamResponse {
+        recorded.append(request)
+        let chunksData = self.chunksData
+        return HTTPStreamResponse(
+            statusCode: 200,
+            headers: [:],
+            finalURL: url,
+            expectedContentLength: Int64(chunksData.reduce(0) { $0 + $1.count }),
+            chunks: AsyncThrowingStream { continuation in
+                for chunk in chunksData { continuation.yield(chunk) }
+                continuation.finish()
+            }
+        )
+    }
+
+    func requests() -> [URLRequest] { recorded }
+}
