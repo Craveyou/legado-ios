@@ -243,12 +243,16 @@ struct ReaderView: View {
             if needsInitialPosition { readerPosition = model.requestedPosition }
             await model.load(rules: model.usesReplaceRules ? replaceRules.rules : [])
             guard !Task.isCancelled else { return }
-            if needsInitialPosition {
+            // A failed/empty load must not clamp the saved position to 0 or
+            // persist it: keep readerPosition at the requested (saved) value
+            // and skip the progress write entirely (see canPersistCurrentProgress).
+            if needsInitialPosition, model.hasLoadedCurrentChapter,
+               model.currentChapterError == nil, !model.content.isEmpty {
                 readerPosition = pageAnimation == 3
                     ? continuousPosition(model.requestedPosition, content: model.content)
                     : min(model.requestedPosition, max(model.content.utf16.count - 1, 0))
             }
-            if let chapter = model.currentChapter {
+            if canPersistCurrentProgress, let chapter = model.currentChapter {
                 await library.updateProgress(for: book, chapter: chapter, position: readerPosition)
             }
         }
@@ -587,6 +591,22 @@ struct ReaderView: View {
         }
         let reason = model.diagnostics.first?.message ?? "未能读取本章正文。"
         return "本章加载失败\n\n\(reason)\n\n本章位置会保留，请继续向下进入下一章。"
+    }
+
+    /// Progress may only be persisted for a chapter whose content actually
+    /// loaded. `hasLoadedCurrentChapter` alone is not proof of success:
+    /// `ReaderViewModel.load` sets it even when the fetch failed and the
+    /// content is empty, so also require no error and non-empty content
+    /// (volume headings legitimately have no body) plus an in-range
+    /// position. Every save path (chapter-load task and `saveProgress`)
+    /// goes through this gate so a failure cannot zero saved progress.
+    var canPersistCurrentProgress: Bool {
+        guard model.hasLoadedCurrentChapter, !model.isLoading,
+              model.currentChapterError == nil else { return false }
+        if model.content.isEmpty {
+            return model.currentChapter?.isVolume == true && readerPosition == 0
+        }
+        return readerPosition >= 0 && readerPosition <= model.content.utf16.count
     }
 
     func continuousPosition(_ position: Int, content: String) -> Int {

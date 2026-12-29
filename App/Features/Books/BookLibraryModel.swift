@@ -372,26 +372,41 @@ final class BookLibraryModel: ObservableObject {
         while let save = sourceSwitchSaveTask { _ = await save.value }
     }
 
+    /// EPUB and plain-text progress live in different fields
+    /// (`readConfig.epubLocation` vs `durChapterPos`) and each reader only
+    /// knows its own: the text reader passes no `epubLocation`, the EPUB
+    /// reader passes no meaningful `position` (it defaults to 0). Merge
+    /// instead of overwriting, so neither mode erases the other's saved
+    /// place with nil/0. A non-nil `epubLocation` marks an EPUB save.
     func updateProgress(for book: Book, chapter: BookChapter, position: Int = 0, epubLocation: String? = nil) async {
         await waitForSourceSwitch()
+        let savedEPUBLocation: String? = epubLocation.flatMap { $0.isEmpty ? nil : $0 }
         guard let index = books.firstIndex(where: { $0.bookUrl == book.bookUrl }) else {
             var reading = book
-            if epubLocation != nil, reading.readConfig == nil { reading.readConfig = BookReadConfig() }
-            reading.readConfig?.epubLocation = epubLocation
+            if let savedEPUBLocation {
+                if reading.readConfig == nil { reading.readConfig = BookReadConfig() }
+                reading.readConfig?.epubLocation = savedEPUBLocation
+            }
             reading.durChapterIndex = chapter.index
             reading.durChapterTitle = chapter.title
-            reading.durChapterPos = max(position, 0)
+            if savedEPUBLocation == nil {
+                reading.durChapterPos = max(position, 0)
+            }
             reading.durChapterTime = Int64(Date().timeIntervalSince1970 * 1_000)
             pendingProgress[book.bookUrl] = BookProgress(book: reading)
             persistPendingProgress()
             return
         }
         var updated = books
-        if epubLocation != nil, updated[index].readConfig == nil { updated[index].readConfig = BookReadConfig() }
-        updated[index].readConfig?.epubLocation = epubLocation
+        if let savedEPUBLocation {
+            if updated[index].readConfig == nil { updated[index].readConfig = BookReadConfig() }
+            updated[index].readConfig?.epubLocation = savedEPUBLocation
+        }
         updated[index].durChapterIndex = chapter.index
         updated[index].durChapterTitle = chapter.title
-        updated[index].durChapterPos = max(position, 0)
+        if savedEPUBLocation == nil {
+            updated[index].durChapterPos = max(position, 0)
+        }
         updated[index].durChapterTime = Int64(Date().timeIntervalSince1970 * 1_000)
         updated[index].lastCheckCount = 0
         updated[index].totalChapterNum = max(updated[index].totalChapterNum, chapter.index + 1)
@@ -399,8 +414,12 @@ final class BookLibraryModel: ObservableObject {
     }
 
     private func applyProgress(_ progress: BookProgress, to book: inout Book) {
-        if progress.epubLocation != nil, book.readConfig == nil { book.readConfig = BookReadConfig() }
-        book.readConfig?.epubLocation = progress.epubLocation
+        // A text-only progress record has no EPUB location; applying it must
+        // not erase a location the target book already has.
+        if let epubLocation = progress.epubLocation, !epubLocation.isEmpty {
+            if book.readConfig == nil { book.readConfig = BookReadConfig() }
+            book.readConfig?.epubLocation = epubLocation
+        }
         book.durChapterIndex = progress.durChapterIndex
         book.durChapterTitle = progress.durChapterTitle
         book.durChapterPos = progress.durChapterPos

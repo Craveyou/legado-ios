@@ -74,7 +74,11 @@ extension ReaderView {
 
 
     func saveProgress(immediate: Bool = false) {
-        guard let chapter = model.currentChapter else { return }
+        // Never persist a position for a chapter that failed to load (or is
+        // still loading): readerPosition may be a clamped/placeholder value
+        // and writing it would zero the saved progress. An already-scheduled
+        // save from a previously valid state is left untouched.
+        guard canPersistCurrentProgress, let chapter = model.currentChapter else { return }
         let position = readerPosition
         let currentBook = book
         progressSaveGeneration &+= 1

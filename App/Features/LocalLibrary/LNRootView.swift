@@ -630,6 +630,9 @@ struct LNBookListView: View {
     @State private var editMode: EditMode = .inactive
     @State private var selected: Set<LNBook.ID> = []
     @State private var confirmDelete = false
+    /// 侧滑单删同样要确认（与多选删除 / 电影删除同一套弹窗），不能滑一下就删
+    @State private var bookToDelete: LNBook?
+    @State private var showBookDeleteConfirm = false
     /// b110：删除失败不再静默（原来 try? 吞掉错误，点了删除没反应也不提示）
     @State private var deleteError: String?
     /// b121：push 转场期间系统会把 trailing 按钮位置预画成白色圆角占位框
@@ -681,7 +684,8 @@ struct LNBookListView: View {
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
-                                Task { await deleteBook(book) }
+                                bookToDelete = book
+                                showBookDeleteConfirm = true
                             } label: {
                                 Label("删除", systemImage: "trash")
                             }
@@ -694,7 +698,8 @@ struct LNBookListView: View {
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
-                                Task { await deleteBook(book) }
+                                bookToDelete = book
+                                showBookDeleteConfirm = true
                             } label: {
                                 Label("删除", systemImage: "trash")
                             }
@@ -769,6 +774,12 @@ struct LNBookListView: View {
             Button("删除", role: .destructive) { Task { await deleteSelected() } }
         } message: {
             Text("将删除这些书的所有章节文件，不可恢复。")
+        }
+        .alert("删除确认", isPresented: $showBookDeleteConfirm, presenting: bookToDelete) { book in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { Task { await deleteBook(book) } }
+        } message: { book in
+            Text("将删除「\(book.title)」及其所有章节文件，不可恢复。")
         }
         .alert("删除失败", isPresented: Binding(get: { deleteError != nil },
                                              set: { if !$0 { deleteError = nil } })) {
@@ -881,6 +892,9 @@ struct LNChapterListView: View {
     @State private var editMode: EditMode = .inactive
     @State private var selected: Set<LNChapter.ID> = []
     @State private var confirmDelete = false
+    /// 侧滑单删同样要确认（与多选删除同一套弹窗），不能滑一下就删
+    @State private var chapterToDelete: LNChapter?
+    @State private var showChapterDeleteConfirm = false
     @ObservedObject private var nav = LNReaderNavigation.shared
     @State private var showReader = false
     /// b110：删除失败提示（原来 try? 静默吞掉错误）
@@ -921,7 +935,8 @@ struct LNChapterListView: View {
                 .buttonStyle(.plain)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) {
-                        Task { await deleteChapter(chapter) }
+                        chapterToDelete = chapter
+                        showChapterDeleteConfirm = true
                     } label: {
                         Label("删除", systemImage: "trash")
                     }
@@ -938,7 +953,8 @@ struct LNChapterListView: View {
                 .buttonStyle(.plain)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) {
-                        Task { await deleteChapter(chapter) }
+                        chapterToDelete = chapter
+                        showChapterDeleteConfirm = true
                     } label: {
                         Label("删除", systemImage: "trash")
                     }
@@ -1004,6 +1020,12 @@ struct LNChapterListView: View {
             Button("删除", role: .destructive) { Task { await deleteSelected() } }
         } message: {
             Text("将删除这些章节文件，不可恢复。")
+        }
+        .alert("删除确认", isPresented: $showChapterDeleteConfirm, presenting: chapterToDelete) { chapter in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { Task { await deleteChapter(chapter) } }
+        } message: { chapter in
+            Text("将删除「\(chapter.displayName)」这个章节文件，不可恢复。")
         }
         .alert("删除失败", isPresented: Binding(get: { deleteError != nil },
                                              set: { if !$0 { deleteError = nil } })) {

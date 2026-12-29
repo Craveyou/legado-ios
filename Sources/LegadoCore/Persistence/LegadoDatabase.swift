@@ -17,7 +17,7 @@ public enum LegadoDatabaseError: Error, LocalizedError, Sendable {
 }
 
 public actor LegadoDatabase {
-    public static let schemaVersion: Int32 = 7
+    public static let schemaVersion: Int32 = 8
 
     // SQLite is opened with FULLMUTEX and every operational access remains
     // actor-isolated. `nonisolated(unsafe)` only permits closing the handle
@@ -368,19 +368,19 @@ public actor LegadoDatabase {
                         position INTEGER NOT NULL,
                         payload BLOB NOT NULL
                     );
-                    CREATE UNIQUE INDEX books_name_author ON books(name, author);
+                    CREATE INDEX books_name_author ON books(name, author);
                     CREATE INDEX books_position ON books(position);
                     CREATE TABLE chapters(
                         url TEXT NOT NULL,
                         book_url TEXT NOT NULL,
                         chapter_index INTEGER NOT NULL,
                         payload BLOB NOT NULL,
-                        PRIMARY KEY(url, book_url),
-                        UNIQUE(book_url, chapter_index),
+                        PRIMARY KEY(book_url, chapter_index),
                         FOREIGN KEY(book_url) REFERENCES books(book_url)
                             ON UPDATE CASCADE ON DELETE CASCADE
                     );
                     CREATE INDEX chapters_book_url ON chapters(book_url);
+                    CREATE INDEX chapters_book_url_url ON chapters(book_url, url);
                     PRAGMA user_version = 1;
                     """)
                 try execute(database, "COMMIT")
@@ -575,6 +575,51 @@ public actor LegadoDatabase {
                 if version > 0, try scalarInt32(database, "SELECT COUNT(*) FROM chapters") > 0 {
                     try execute(database, "INSERT INTO legacy_imports(key) VALUES('chapters')")
                 }
+                try execute(database, "COMMIT")
+            } catch {
+                try? execute(database, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 8 {
+            // v8: identity is book_url (books) and (book_url, chapter_index)
+            // (chapters, matching writeChapters' delete-all + re-enumerate).
+            // The old UNIQUE INDEX books(name, author) made every shelf save
+            // fail when two different books shared name+author, because the
+            // upsert only declares ON CONFLICT(book_url). Likewise the old
+            // chapters PRIMARY KEY(url, book_url) made a chapter list with a
+            // repeated URL fail to save at all. Demote the books index to
+            // non-unique and rebuild chapters with the new primary key;
+            // existing rows all satisfy it (UNIQUE(book_url, chapter_index)
+            // already held), so no data is dropped. One transaction: a
+            // failure rolls the whole migration back. Foreign keys are
+            // suspended for the rebuild (must happen outside the transaction)
+            // so any pre-existing orphan chapter rows are copied as-is
+            // instead of failing the migration and locking the database.
+            try execute(database, "PRAGMA foreign_keys = OFF")
+            defer { try? execute(database, "PRAGMA foreign_keys = ON") }
+            try execute(database, "BEGIN IMMEDIATE")
+            do {
+                try execute(database, """
+                    DROP INDEX IF EXISTS books_name_author;
+                    CREATE INDEX books_name_author ON books(name, author);
+                    CREATE TABLE chapters_v8(
+                        url TEXT NOT NULL,
+                        book_url TEXT NOT NULL,
+                        chapter_index INTEGER NOT NULL,
+                        payload BLOB NOT NULL,
+                        PRIMARY KEY(book_url, chapter_index),
+                        FOREIGN KEY(book_url) REFERENCES books(book_url)
+                            ON UPDATE CASCADE ON DELETE CASCADE
+                    );
+                    INSERT INTO chapters_v8(url, book_url, chapter_index, payload)
+                        SELECT url, book_url, chapter_index, payload FROM chapters;
+                    DROP TABLE chapters;
+                    ALTER TABLE chapters_v8 RENAME TO chapters;
+                    CREATE INDEX chapters_book_url ON chapters(book_url);
+                    CREATE INDEX chapters_book_url_url ON chapters(book_url, url);
+                    PRAGMA user_version = 8;
+                    """)
                 try execute(database, "COMMIT")
             } catch {
                 try? execute(database, "ROLLBACK")
