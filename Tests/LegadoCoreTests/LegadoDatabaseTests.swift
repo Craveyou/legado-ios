@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import LegadoCore
 
@@ -13,12 +14,21 @@ struct LegadoDatabaseTests {
         try await repository.save([old])
         try await database.replaceChapters(oldChapters, bookURL: old.bookUrl)
         let replacement = Book(bookUrl: sameURL ? old.bookUrl : "new", name: old.name, origin: "new-source")
-        let duplicate = BookChapter(url: "new/1", title: "冲突目录", bookUrl: replacement.bookUrl, index: 0)
+        let chapter = BookChapter(url: "new/1", title: "冲突目录", bookUrl: replacement.bookUrl, index: 0)
+        // Schema 8 keys chapters by (book_url, chapter_index) and writeChapters
+        // reassigns indices, so duplicate URLs no longer fail. Force the
+        // directory write to abort mid-transaction with a trigger instead,
+        // after the shelf replacement has already executed.
+        var triggerDB: OpaquePointer?
+        let dbPath = directory.appendingPathComponent("legado.sqlite3").path
+        #expect(sqlite3_open(dbPath, &triggerDB) == SQLITE_OK)
+        let triggerSQL = "CREATE TRIGGER fail_chapter_insert BEFORE INSERT ON chapters "
+            + "WHEN NEW.url = 'new/1' BEGIN SELECT RAISE(ABORT, 'forced failure'); END"
+        #expect(sqlite3_exec(triggerDB, triggerSQL, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(triggerDB)
         do {
-            // The second row violates the real chapter primary key, after the
-            // shelf replacement and first directory row have already executed.
-            try await repository.saveSourceSwitch([replacement], chapters: [duplicate, duplicate], bookURL: replacement.bookUrl)
-            Issue.record("Expected the duplicate chapter key to reject the transaction")
+            try await repository.saveSourceSwitch([replacement], chapters: [chapter], bookURL: replacement.bookUrl)
+            Issue.record("Expected the forced directory failure to reject the transaction")
         } catch {}
         #expect(try await repository.load() == [old])
         #expect(try await database.loadChapters(bookURL: old.bookUrl) == oldChapters)

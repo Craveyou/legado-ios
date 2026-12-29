@@ -114,12 +114,35 @@ public struct BookSource: Codable, Hashable, Identifiable, Sendable {
         eventListener = try values.decodeLossyBool(forKey: .eventListener) ?? false
         customButton = try values.decodeLossyBool(forKey: .customButton) ?? false
         if case .object(var raw) = try JSONValue(from: decoder) {
+            // Keep only unknown keys inside rule objects. Known keys live in
+            // the typed rules; retaining a snapshot here would shadow later
+            // edits (and resurrect cleared fields) on re-encode.
+            let ruleKnownKeys: [String: Set<String>] = [
+                "ruleExplore": ["bookList", "name", "author", "intro", "kind", "lastChapter",
+                                "updateTime", "bookUrl", "coverUrl", "wordCount"],
+                "ruleSearch": ["checkKeyWord", "bookList", "name", "author", "intro", "kind",
+                               "lastChapter", "updateTime", "bookUrl", "coverUrl", "wordCount"],
+                "ruleBookInfo": ["init", "name", "author", "intro", "kind", "lastChapter",
+                                 "updateTime", "coverUrl", "tocUrl", "wordCount", "canReName",
+                                 "downloadUrls"],
+                "ruleToc": ["preUpdateJs", "chapterList", "chapterName", "chapterUrl", "formatJs",
+                            "isVolume", "isVip", "isPay", "updateTime", "nextTocUrl"],
+                "ruleContent": ["content", "subContent", "title", "nextContentUrl", "webJs",
+                                "sourceRegex", "replaceRegex", "imageStyle", "imageDecode",
+                                "payAction", "callBackJs"],
+                "ruleReview": ["reviewUrl", "avatarRule", "contentRule", "postTimeRule",
+                               "reviewQuoteUrl", "voteUpUrl", "voteDownUrl", "postReviewUrl",
+                               "postQuoteUrl", "deleteUrl"],
+            ]
             for key in CodingKeys.allCases {
-                if ["ruleExplore", "ruleSearch", "ruleBookInfo", "ruleToc", "ruleContent", "ruleReview"].contains(key.rawValue) {
+                if let knownKeys = ruleKnownKeys[key.rawValue] {
                     var value = raw[key.rawValue]
                     if case .string(let text) = value { value = try? JSONValue.decode(data: Data(text.utf8)) }
-                    if case .object = value { raw[key.rawValue] = value }
-                    else { raw.removeValue(forKey: key.rawValue) }
+                    if case .object(var object) = value {
+                        for knownKey in knownKeys { object.removeValue(forKey: knownKey) }
+                        if object.isEmpty { raw.removeValue(forKey: key.rawValue) }
+                        else { raw[key.rawValue] = .object(object) }
+                    } else { raw.removeValue(forKey: key.rawValue) }
                 } else { raw.removeValue(forKey: key.rawValue) }
             }
             additionalFields = raw

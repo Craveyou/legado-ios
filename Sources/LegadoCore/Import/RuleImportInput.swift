@@ -14,7 +14,7 @@ public enum RuleImportInput: Sendable, Equatable {
     case json(String)
     case remote(URL, withoutUserAgent: Bool)
 
-    public static func parse(_ input: String, kind: String = "replaceRule") throws -> Self {
+    public static func parse(_ input: String, kind: String = "bookSource") throws -> Self {
         var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.hasPrefix("{"), value.hasSuffix("}") { return .json(value) }
         if value.hasPrefix("["), value.hasSuffix("]"), (try? JSONValue.decode(data: Data(value.utf8))) != nil {
@@ -47,9 +47,15 @@ public enum RuleImportInput: Sendable, Equatable {
         let host = url.host?.lowercased()
         let path = url.path.lowercased()
         let kind = kind.lowercased()
-        if host == "import" { return path == "/" + kind }
-        guard path == "/importonline", kind == "replacerule" else { return false }
-        return host == "replace"
+        if host == "import" {
+            if path == "/" + kind { return true }
+            // One-click import aliases used by Android Legado / QR codes.
+            return kind == "booksource" && (path == "/importonline" || path == "/auto")
+        }
+        guard path == "/importonline" else { return false }
+        if kind == "replacerule" { return host == "replace" }
+        if kind == "booksource" { return host == "booksource" }
+        return false
     }
 
     public func request() -> URLRequest? {

@@ -27,9 +27,9 @@ struct EPUBReadingRegressionTests {
         #expect(saved.readConfig?.epubLocation == locator)
         #expect(saved.durChapterIndex == chapter.index)
         #expect(saved.originName == "新名字.epub")
-        // Choosing the existing text reader intentionally replaces the EPUB location.
+        // Text-reader progress must not erase the EPUB location (Batch 1 fix).
         await reloaded.updateProgress(for: saved, chapter: chapter, position: 12)
-        #expect(reloaded.books.first?.readConfig?.epubLocation == nil)
+        #expect(reloaded.books.first?.readConfig?.epubLocation == locator)
         #expect(reloaded.books.first?.durChapterPos == 12)
     }
     private func fixture(at root: URL) throws -> URL {
