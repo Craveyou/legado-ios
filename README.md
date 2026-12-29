@@ -25,7 +25,7 @@
 
 ## 下载安装
 
-支持 **iOS / iPadOS 15.0 及以上**。
+支持 **iOS / iPadOS 26.0 及以上**（与工程部署目标一致，低版本系统无法安装）。
 
 **[前往 GitHub Releases 下载](https://github.com/Craveyou/legado-ios/releases)** — 当前版本 **b169**（0.2.82 build 169）。请下载附件中的 `.ipa` 文件；`Source code` 是源码压缩包。**未签名 IPA 无法在 iOS 上点击直装**，需经以下任一方式安装：
 
@@ -44,7 +44,7 @@
 
 下载 Release 里的 `.ipa` 后，用 **Sideloadly** 或 **AltStore** 从电脑刷入；免费 Apple 账号自签有效期通常 7 天，到期需重新签名，见 [Apple 说明](https://developer.apple.com/help/account/basics/about-your-developer-account#enable-a-personal-team-in-xcode)。
 
-- **巨魔安装**：已支持 [TrollStore](https://github.com/opa334/TrollStore) 的设备可自行尝试，兼容范围以项目说明为准。
+- **巨魔安装**：当前版本要求 iOS / iPadOS 26.0 及以上，[TrollStore](https://github.com/opa334/TrollStore) 设备无法安装当前版本；该方式仅可能适用于更早的旧版本 IPA。
 - **源码构建**：有 macOS 和 Xcode 的朋友也可以自行编译，见 [开发指南](docs/DEVELOPMENT.md)。
 
 这个项目主要是自己使用和分享，没有盈利计划。
