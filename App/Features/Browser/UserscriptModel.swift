@@ -33,6 +33,11 @@ struct LNUserscript: Identifiable, Codable, Hashable, Sendable {
     var excludePatterns: [String] = []
     var runAt: LNUserscriptRunAt = .documentEnd
     var grants: [String] = []
+    /// @connect：GM_xmlhttpRequest 允许访问的域名白名单。
+    /// Optional so scripts.json written before this field existed still
+    /// decodes (synthesized Codable uses decodeIfPresent for optionals);
+    /// nil/empty means the script declared no restriction.
+    var connects: [String]? = nil
     /// @require：P2 只保存不加载（P3 再做预取拼接）
     var requires: [String] = []
     var code: String = ""
@@ -91,6 +96,7 @@ enum LNUserscriptParser {
         var include: [String] = []
         var exclude: [String] = []
         var grants: [String] = []
+        var connects: [String] = []
         var requires: [String] = []
         var runAt: LNUserscriptRunAt = .documentEnd
 
@@ -121,6 +127,7 @@ enum LNUserscriptParser {
             case "include": if !value.isEmpty { include.append(value) }
             case "exclude": if !value.isEmpty { exclude.append(value) }
             case "grant": if !value.isEmpty { grants.append(value) }
+            case "connect": if !value.isEmpty { connects.append(value) }
             case "require": if !value.isEmpty { requires.append(value) }
             case "run-at":
                 if let parsed = LNUserscriptRunAt(rawValue: value.lowercased()) { runAt = parsed }
@@ -141,6 +148,7 @@ enum LNUserscriptParser {
         script.includePatterns = include
         script.excludePatterns = exclude
         script.grants = grants
+        script.connects = connects.isEmpty ? nil : connects
         script.requires = requires
         script.runAt = runAt
         if let sourceURL, !sourceURL.isEmpty { script.sourceURL = sourceURL }

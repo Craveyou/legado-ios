@@ -207,18 +207,25 @@ public enum HTTPClientError: Error, LocalizedError, Sendable {
     case nonHTTPResponse
     case statusCode(Int)
     case statusResponse(HTTPResponse)
+    case responseTooLarge(limit: Int)
 
     public var errorDescription: String? {
         switch self {
         case .nonHTTPResponse: "服务器没有返回 HTTP 响应"
         case .statusCode(let code): "服务器返回 HTTP \(code)"
         case .statusResponse(let response): "服务器返回 HTTP \(response.statusCode)"
+        case .responseTooLarge(let limit): "服务器响应超过大小上限（\(limit / 1_024 / 1_024) MB）"
         }
     }
 }
 
 public final class URLSessionHTTPTransport: ProxyHTTPTransport, StreamingHTTPTransport, @unchecked Sendable {
     public static let shared = URLSessionHTTPTransport()
+    /// Hard cap on a single response body, matching the 64 MB limit the
+    /// Hosts transport already enforces. Book-source responses (chapter
+    /// text, images, rule JSON) are far below this; anything larger is
+    /// treated as hostile/broken instead of being loaded into memory.
+    public static let maxResponseBytes = 64 * 1_024 * 1_024
     private let configuration: URLSessionConfiguration
     private let settingsStore: ApplicationSettingsStore
     private let lock = NSLock()
@@ -333,7 +340,12 @@ public final class URLSessionHTTPTransport: ProxyHTTPTransport, StreamingHTTPTra
         DiagnosticLog.shared.network(request, status: http.statusCode, startedAt: started)
         guard (200 ... 299).contains(http.statusCode) else {
             var body = Data()
-            for try await byte in bytes { body.append(byte) }
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count > Self.maxResponseBytes {
+                    throw HTTPClientError.responseTooLarge(limit: Self.maxResponseBytes)
+                }
+            }
             throw HTTPClientError.statusResponse(.init(
                 data: body,
                 statusCode: http.statusCode,
@@ -346,8 +358,13 @@ public final class URLSessionHTTPTransport: ProxyHTTPTransport, StreamingHTTPTra
                 do {
                     var chunk = Data()
                     chunk.reserveCapacity(32 * 1_024)
+                    var total = 0
                     for try await byte in bytes {
                         try Task.checkCancellation()
+                        total += 1
+                        if total > Self.maxResponseBytes {
+                            throw HTTPClientError.responseTooLarge(limit: Self.maxResponseBytes)
+                        }
                         chunk.append(byte)
                         if chunk.count >= 32 * 1_024 {
                             continuation.yield(chunk)
@@ -391,8 +408,23 @@ public final class URLSessionHTTPTransport: ProxyHTTPTransport, StreamingHTTPTra
     }
 
     private func rawData(for request: URLRequest, session: URLSession) async throws -> HTTPResponse {
-        let (data, response) = try await session.data(for: request)
+        // Stream and abort past the cap; session.data(for:) would load an
+        // unbounded body into memory before any check could run.
+        let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, let url = http.url else { throw HTTPClientError.nonHTTPResponse }
+        if http.expectedContentLength > Int64(Self.maxResponseBytes) {
+            throw HTTPClientError.responseTooLarge(limit: Self.maxResponseBytes)
+        }
+        var data = Data()
+        if http.expectedContentLength > 0 {
+            data.reserveCapacity(Int(http.expectedContentLength))
+        }
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count > Self.maxResponseBytes {
+                throw HTTPClientError.responseTooLarge(limit: Self.maxResponseBytes)
+            }
+        }
         return .init(data: data, statusCode: http.statusCode, headers: Self.headers(from: http), finalURL: url)
     }
 
@@ -450,6 +482,9 @@ public final class LegadoCookieStore: @unchecked Sendable {
                 cookies = [fallback]
             }
         }
+        // Never accept a cookie scoped to a public suffix itself
+        // (Domain=github.io would be sent to every tenant).
+        cookies = cookies.filter { !Self.isPublicSuffix($0.domain) }
         lock.lock()
         cookies.forEach(storage.setCookie)
         lock.unlock()
@@ -478,26 +513,63 @@ public final class LegadoCookieStore: @unchecked Sendable {
         return Self.persistenceDomain(for: host)
     }
 
+    /// Registrable domain used as the persistent-cookie key.
+    ///
+    /// Cookies may legitimately be shared across subdomains of one
+    /// registrable domain (Domain=example.com), but never across tenants
+    /// of a public suffix: alice.github.io and bob.github.io are different
+    /// sites, so keying both under "github.io" (the naive last-two-labels
+    /// rule) leaked each tenant's cookies to the other. This is a minimal
+    /// built-in public-suffix list — common ccTLD second levels plus the
+    /// well-known multi-tenant hosting suffixes — not the full PSL; an
+    /// unlisted suffix still falls back to last-two-labels.
     static func persistenceDomain(for host: String) -> String {
         let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         guard !host.isEmpty, !isIPAddress(host) else { return host }
         let labels = host.split(separator: ".").map(String.init)
         guard labels.count > 2 else { return host }
-        let lastTwo = labels.suffix(2).joined(separator: ".")
-        let publicSecondLevels: Set<String> = [
-            "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
-            "com.hk", "net.hk", "org.hk", "com.tw", "net.tw", "org.tw",
-            "co.uk", "org.uk", "me.uk", "ac.uk", "gov.uk",
-            "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
-            "com.au", "net.au", "org.au", "edu.au", "gov.au",
-            "co.nz", "net.nz", "org.nz", "co.kr", "or.kr", "ne.kr",
-            "co.in", "firm.in", "net.in", "org.in", "gen.in", "ind.in",
-            "com.sg", "net.sg", "org.sg", "com.br", "net.br", "org.br"
-        ]
-        return publicSecondLevels.contains(lastTwo)
-            ? labels.suffix(3).joined(separator: ".")
-            : lastTwo
+        // Longest matching public suffix wins; the registrable domain is
+        // that suffix plus one more label.
+        for suffixLength in [3, 2] where labels.count > suffixLength {
+            let suffix = labels.suffix(suffixLength).joined(separator: ".")
+            if publicSuffixes.contains(suffix) {
+                return labels.suffix(suffixLength + 1).joined(separator: ".")
+            }
+        }
+        return labels.suffix(2).joined(separator: ".")
     }
+
+    /// True when `host` itself is a known public suffix (e.g. github.io):
+    /// a cookie scoped to it would be shared by every tenant.
+    static func isPublicSuffix(_ host: String) -> Bool {
+        publicSuffixes.contains(host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+    }
+
+    private static let publicSuffixes: Set<String> = [
+        // ccTLD second levels
+        "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+        "com.hk", "net.hk", "org.hk", "com.tw", "net.tw", "org.tw",
+        "co.uk", "org.uk", "me.uk", "ac.uk", "gov.uk", "ltd.uk", "plc.uk",
+        "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+        "com.au", "net.au", "org.au", "edu.au", "gov.au",
+        "co.nz", "net.nz", "org.nz", "co.kr", "or.kr", "ne.kr",
+        "co.in", "firm.in", "net.in", "org.in", "gen.in", "ind.in",
+        "com.sg", "net.sg", "org.sg", "com.br", "net.br", "org.br",
+        "co.za", "com.mx", "com.ar", "com.co", "com.pe", "com.ve",
+        "com.my", "com.ph", "com.vn", "com.tr", "com.pl", "com.ua",
+        "co.il", "co.th", "co.id", "com.pk", "com.bd", "com.np",
+        "com.lk", "com.eg", "com.ng", "com.gh", "com.ke", "com.ru",
+        // Multi-tenant hosting / private suffixes: each subdomain is a
+        // separate tenant and must not share cookies with its neighbours.
+        "github.io", "gitlab.io", "githubusercontent.com",
+        "herokuapp.com", "appspot.com", "blogspot.com", "wordpress.com",
+        "netlify.app", "vercel.app", "pages.dev", "workers.dev",
+        "firebaseapp.com", "web.app", "azurewebsites.net",
+        "cloudfront.net", "s3.amazonaws.com", "r2.dev", "fly.dev",
+        "render.com", "railway.app", "deno.dev", "surge.sh",
+        "bitbucket.io", "sourceforge.io", "readthedocs.io",
+        "gitbook.io", "notion.site", "webflow.io", "framer.website",
+    ]
 
     private static func isIPAddress(_ host: String) -> Bool {
         if host.contains(":") { return host.allSatisfy { $0.isHexDigit || $0 == ":" || $0 == "." } }
@@ -921,7 +993,8 @@ public actor SourceNetworkPolicy {
     private func captureCookies(response: HTTPResponse, sourceID: String) {
         guard let header = response.headers.first(where: { $0.key.caseInsensitiveCompare("Set-Cookie") == .orderedSame })?.value else { return }
         LegadoCookieStore.shared.setCookie(header, for: response.finalURL.absoluteString)
-        for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: response.finalURL) {
+        for cookie in HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: response.finalURL)
+        where !LegadoCookieStore.isPublicSuffix(cookie.domain) {
             upsert(.init(name: cookie.name, value: cookie.value, domain: cookie.domain, path: cookie.path, expiresAt: cookie.expiresDate, secure: cookie.isSecure), sourceID: sourceID)
         }
     }
@@ -943,6 +1016,9 @@ public actor SourceNetworkPolicy {
         }
         guard let data else {
             throw RuleEngineError.malformedRule(rule: prepared.ruleURL, detail: "data URI 内容无法解码")
+        }
+        guard data.count <= URLSessionHTTPTransport.maxResponseBytes else {
+            throw HTTPClientError.responseTooLarge(limit: URLSessionHTTPTransport.maxResponseBytes)
         }
         let mediaType = metadata.split(separator: ";", maxSplits: 1).first.map(String.init)
         let headers = mediaType.flatMap { $0.isEmpty ? nil : ["Content-Type": $0] } ?? [:]

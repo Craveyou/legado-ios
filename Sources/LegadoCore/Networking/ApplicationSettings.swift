@@ -9,9 +9,33 @@ public struct ApplicationSettings: Codable, Equatable, Sendable {
     public var concurrentSources = 32
     public var chapterCacheMB = 256
     public var recordLog = false
-    public var ignoreCertificateErrors = true
+    /// Fail safe: TLS certificates are verified unless the user explicitly
+    /// opts in to compatibility with invalid certificates.
+    public var ignoreCertificateErrors = false
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case userAgent, proxy, hosts, timeoutSeconds, concurrentSources
+        case chapterCacheMB, recordLog, ignoreCertificateErrors
+    }
+
+    /// Decode field by field so a payload written by an older version (or
+    /// missing newer keys) keeps its stored values instead of failing the
+    /// whole decode and silently resetting every setting. Any missing
+    /// field falls back to the secure default above — in particular a
+    /// missing `ignoreCertificateErrors` means certificates are verified.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        userAgent = try container.decodeIfPresent(String.self, forKey: .userAgent) ?? ""
+        proxy = try container.decodeIfPresent(String.self, forKey: .proxy) ?? ""
+        hosts = try container.decodeIfPresent(String.self, forKey: .hosts) ?? ""
+        timeoutSeconds = try container.decodeIfPresent(Int.self, forKey: .timeoutSeconds) ?? 0
+        concurrentSources = try container.decodeIfPresent(Int.self, forKey: .concurrentSources) ?? 32
+        chapterCacheMB = try container.decodeIfPresent(Int.self, forKey: .chapterCacheMB) ?? 256
+        recordLog = try container.decodeIfPresent(Bool.self, forKey: .recordLog) ?? false
+        ignoreCertificateErrors = try container.decodeIfPresent(Bool.self, forKey: .ignoreCertificateErrors) ?? false
+    }
 
     public var effectiveUserAgent: String {
         userAgent.isEmpty ? LegadoURLBuilder.defaultUserAgent : userAgent
@@ -103,8 +127,12 @@ public final class ApplicationSettingsStore: @unchecked Sendable {
     public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     public var settings: ApplicationSettings {
-        guard let data = defaults.data(forKey: Self.key),
-              let value = try? JSONDecoder().decode(ApplicationSettings.self, from: data),
+        guard let data = defaults.data(forKey: Self.key) else { return .init() }
+        // Corrupt or invalid stored data must fail safe, never insecure:
+        // fall back to the secure defaults (certificate verification on)
+        // and leave the stored bytes untouched so a later save or manual
+        // recovery is not silently pre-empted by an insecure reset.
+        guard let value = try? JSONDecoder().decode(ApplicationSettings.self, from: data),
               let validated = try? value.validated() else { return .init() }
         return validated
     }

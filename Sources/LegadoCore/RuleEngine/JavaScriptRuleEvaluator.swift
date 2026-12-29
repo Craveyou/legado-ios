@@ -198,7 +198,7 @@ public struct JavaScriptRuleEvaluator: Sendable {
         context.setObject(executionContext.key ?? "", forKeyedSubscript: "key" as NSString)
         context.setObject(executionContext.page ?? 0, forKeyedSubscript: "page" as NSString)
         installJava(in: context, variables: box, result: result, executionContext: executionContext)
-        installCookie(in: context)
+        installCookie(in: context, executionContext: executionContext)
         installJavaImporterCompatibility(in: context)
         installSource(in: context, source: executionContext.source, variables: box)
         installBook(in: context, book: executionContext.book)

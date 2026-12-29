@@ -321,23 +321,52 @@ struct BackupRestoreView: View {
             }
 
             var applied: [String] = []
+            var rejected = 0
             let defaults = UserDefaults.standard
 
+            // Import must only write the keys export can produce. A crafted
+            // backup must not be able to overwrite unrelated UserDefaults
+            // (NAS connections, certificate pins, userscript storage, …),
+            // and JSON null / non-plist values must never reach
+            // UserDefaults.set, which traps on NSNull.
             if let preferences = payload["readingPreferences"] as? [String: Any] {
-                for (key, value) in preferences { defaults.set(value, forKey: key) }
-                applied.append("阅读排版设置 \(preferences.count) 项")
+                var count = 0
+                for (key, value) in preferences {
+                    // Exported preferences are all @AppStorage scalars.
+                    guard Self.preferenceKeys.contains(key),
+                          value is String || value is NSNumber else {
+                        rejected += 1
+                        continue
+                    }
+                    defaults.set(value, forKey: key)
+                    count += 1
+                }
+                if count > 0 { applied.append("阅读排版设置 \(count) 项") }
             }
 
             if let lnState = payload["lnState"] as? [String: Any] {
+                var count = 0
                 for (key, value) in lnState {
-                    if JSONSerialization.isValidJSONObject(value),
-                       let data = try? JSONSerialization.data(withJSONObject: value) {
-                        defaults.set(data, forKey: key)
-                    } else {
-                        defaults.set(value, forKey: key)
+                    guard Self.lnStateKeys.contains(key), !(value is NSNull) else {
+                        rejected += 1
+                        continue
                     }
+                    if value is [String: Any] || value is [Any] {
+                        guard JSONSerialization.isValidJSONObject(value),
+                              let data = try? JSONSerialization.data(withJSONObject: value) else {
+                            rejected += 1
+                            continue
+                        }
+                        defaults.set(data, forKey: key)
+                    } else if value is String || value is NSNumber {
+                        defaults.set(value, forKey: key)
+                    } else {
+                        rejected += 1
+                        continue
+                    }
+                    count += 1
                 }
-                applied.append("最近在读与播放 / 滚动进度")
+                if count > 0 { applied.append("最近在读与播放 / 滚动进度") }
             }
 
             if let rules = payload["txtTocRules"] as? [[String: Any]], !rules.isEmpty {
@@ -355,9 +384,10 @@ struct BackupRestoreView: View {
                 applied.append("替换净化规则 \(values.count) 条")
             }
 
+            let rejectedNote = rejected > 0 ? "\n已忽略 \(rejected) 项不在备份范围内的内容。" : ""
             statusMessage = applied.isEmpty
-                ? "备份里没有可恢复的内容。"
-                : "导入完成：\n" + applied.joined(separator: "\n") + "\n\n部分设置重新打开应用后生效。"
+                ? "备份里没有可恢复的内容。" + rejectedNote
+                : "导入完成：\n" + applied.joined(separator: "\n") + rejectedNote + "\n\n部分设置重新打开应用后生效。"
             DiagnosticLog.shared.record(category: "备份", message: "备份导入完成")
         } catch {
             statusMessage = "导入失败：\(error.localizedDescription)"

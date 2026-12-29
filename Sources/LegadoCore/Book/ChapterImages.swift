@@ -128,17 +128,23 @@ public struct ChapterImageParser: Sendable {
 }
 
 public enum ChapterImageError: Error, LocalizedError {
-    case unsupportedURL, unsupportedDecode, emptyImage
+    case unsupportedURL, unsupportedDecode, emptyImage, imageTooLarge
     public var errorDescription: String? {
         switch self {
         case .unsupportedURL: "图片地址不受支持"
         case .unsupportedDecode: "此书源的图片解码脚本暂不支持"
         case .emptyImage: "图片内容为空"
+        case .imageTooLarge: "图片超过大小上限"
         }
     }
 }
 
 public struct ChapterImageLoader: Sendable {
+    /// A single chapter image larger than this is rejected rather than
+    /// handed to the image decoder. The transport already caps bodies at
+    /// 64 MB; this tighter bound also covers data: URIs.
+    public static let maxImageBytes = 32 * 1_024 * 1_024
+
     private let transport: any HTTPTransport
     private let policy: SourceNetworkPolicy
 
@@ -148,6 +154,12 @@ public struct ChapterImageLoader: Sendable {
     }
 
     public func load(_ address: String, source: BookSource, book: Book, chapter: BookChapter) async throws -> Data {
+        // data: URIs bypass the transport cap; reject an oversized one
+        // before base64 decoding expands it further (4/3 overhead + header).
+        if address.lowercased().hasPrefix("data:"),
+           address.utf8.count > Self.maxImageBytes / 3 * 4 + 1_024 {
+            throw ChapterImageError.imageTooLarge
+        }
         if let decode = source.ruleContent?.imageDecode, !decode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ChapterImageError.unsupportedDecode
         }
@@ -174,6 +186,7 @@ public struct ChapterImageLoader: Sendable {
         }
         let response = try await policy.execute(request, source: source, transport: transport, timeout: 30)
         guard !response.data.isEmpty else { throw ChapterImageError.emptyImage }
+        guard response.data.count <= Self.maxImageBytes else { throw ChapterImageError.imageTooLarge }
         return response.data
     }
 }

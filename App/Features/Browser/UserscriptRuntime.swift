@@ -14,6 +14,15 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
 
     private let store: LNUserscriptStore
     private weak var webView: WKWebView?
+    /// Scripts injected into the current main-frame document. A bridge
+    /// message is only honoured for one of these (or for a frame whose URL
+    /// the claimed script matches), so arbitrary pages / cross-origin
+    /// iframes cannot drive GM_* — in particular GM_xmlhttpRequest —
+    /// just by knowing the handler name.
+    private var installedScriptIDs: Set<UUID> = []
+
+    /// Upper bound for a GM_xmlhttpRequest response body.
+    private static let maxXHRResponseBytes = 32 * 1024 * 1024
 
     init(store: LNUserscriptStore) {
         self.store = store
@@ -31,12 +40,16 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
     func installScripts(for url: URL, in webView: WKWebView) {
         // about:blank 是初始空文档，在上面注入会让脚本白白跑一次
         // （脚本往往在这时就把「已初始化」标志置上，导致真实页面里被自己的防重逻辑挡掉）
-        if url.absoluteString == "about:blank" { return }
+        if url.absoluteString == "about:blank" {
+            installedScriptIDs = []
+            return
+        }
 
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
 
         let matched = store.scripts(for: url)
+        installedScriptIDs = Set(matched.map(\.id))
         guard !matched.isEmpty else { return }
 
         for script in matched {
@@ -322,19 +335,35 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
 
         let scriptID = (body["script"] as? String).flatMap { UUID(uuidString: $0) }
 
+        // Source validation: the claimed script must exist and be enabled,
+        // and the sending frame must be either the main frame this script
+        // was injected into (covers SPA path changes after injection), or
+        // a frame whose URL matches the script's @match/@include (covers
+        // matching subframes and back/forward-cache restores). Everything
+        // else — ordinary page JS, cross-origin iframes, forged script
+        // IDs — is dropped. xhrAbort carries no script ID and is a no-op
+        // below, so it needs no exception here.
+        guard let scriptID,
+              let script = store.scripts.first(where: { $0.id == scriptID && $0.isEnabled })
+        else { return }
+        let frame = message.frameInfo
+        let frameURL = frame.request.url
+        let fromInstalledMainFrame = frame.isMainFrame && installedScriptIDs.contains(scriptID)
+        let fromMatchingFrame = frameURL.map { LNUserscriptMatcher.shouldInject(script, into: $0) } ?? false
+        guard fromInstalledMainFrame || fromMatchingFrame else { return }
+
         switch op {
         case "setValue":
-            guard let id = scriptID,
-                  let key = body["key"] as? String,
+            guard let key = body["key"] as? String,
                   let json = body["json"] as? String else { return }
-            store.setGMValue(scriptID: id, key: key, json: json)
+            store.setGMValue(scriptID: scriptID, key: key, json: json)
 
         case "deleteValue":
-            guard let id = scriptID, let key = body["key"] as? String else { return }
-            store.deleteGMValue(scriptID: id, key: key)
+            guard let key = body["key"] as? String else { return }
+            store.deleteGMValue(scriptID: scriptID, key: key)
 
         case "xhr":
-            performXHR(body)
+            performXHR(body, script: script, frameURL: frameURL)
 
         case "xhrAbort":
             // P2 不做请求中断（请求通常很快），忽略
@@ -343,34 +372,26 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
         case "log":
             if let text = body["message"] as? String {
                 print("[userscript] \(text)")
-                if let id = scriptID {
-                    LNUserscriptLog.shared.record(scriptID: id, name: name(for: id), message: text, isError: false)
-                }
+                LNUserscriptLog.shared.record(scriptID: scriptID, name: name(for: scriptID), message: text, isError: false)
             }
 
         case "console":
-            if let id = scriptID {
-                let level = body["level"] as? String ?? "log"
-                let text = body["message"] as? String ?? ""
-                if !text.isEmpty {
-                    LNUserscriptLog.shared.record(scriptID: id, name: name(for: id),
-                                                  message: text, isError: level == "error",
-                                                  isConsole: true)
-                }
+            let level = body["level"] as? String ?? "log"
+            let text = body["message"] as? String ?? ""
+            if !text.isEmpty {
+                LNUserscriptLog.shared.record(scriptID: scriptID, name: name(for: scriptID),
+                                              message: text, isError: level == "error",
+                                              isConsole: true)
             }
 
         case "loaded":
-            if let id = scriptID {
-                LNUserscriptLog.shared.record(scriptID: id, name: name(for: id),
-                                              message: "已注入并执行（\(host)）", isError: false)
-            }
+            LNUserscriptLog.shared.record(scriptID: scriptID, name: name(for: scriptID),
+                                          message: "已注入并执行（\(host)）", isError: false)
 
         case "error":
-            if let id = scriptID {
-                let text = body["message"] as? String ?? "未知错误"
-                LNUserscriptLog.shared.record(scriptID: id, name: name(for: id),
-                                              message: text, isError: true)
-            }
+            let text = body["message"] as? String ?? "未知错误"
+            LNUserscriptLog.shared.record(scriptID: scriptID, name: name(for: scriptID),
+                                          message: text, isError: true)
 
         default:
             break
@@ -387,10 +408,29 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
 
     /// 代替页面发请求：WKWebView 里的 fetch 受同源策略限制，
     /// GM_xmlhttpRequest 必须走原生 URLSession 才能跨域。
-    private func performXHR(_ body: [String: Any]) {
+    private func performXHR(_ body: [String: Any], script: LNUserscript, frameURL: URL?) {
         guard let reqId = body["reqId"] as? String,
               let urlString = body["url"] as? String,
               let url = URL(string: urlString) else { return }
+
+        // Only http(s): never let the bridge read file:/data: or other
+        // schemes through URLSession on a page's behalf.
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let targetHost = url.host?.lowercased(), !targetHost.isEmpty else {
+            deliverXHRError(reqId: reqId, message: "GM_xmlhttpRequest 只允许 http/https 地址")
+            return
+        }
+        // @connect allowlist, when the script declares one. The frame's own
+        // host stays allowed: same-origin requests are ones the page could
+        // make itself, and many scripts declare @connect only for their
+        // cross-origin API while still fetching same-origin endpoints.
+        let connects = Self.declaredConnects(for: script)
+        if !connects.isEmpty,
+           targetHost != frameURL?.host?.lowercased(),
+           !connects.contains(where: { Self.connectEntry($0, allows: targetHost) }) {
+            deliverXHRError(reqId: reqId, message: "GM_xmlhttpRequest 目标域名不在脚本 @connect 白名单内：\(targetHost)")
+            return
+        }
 
         var request = URLRequest(url: url)
         request.httpMethod = (body["method"] as? String ?? "GET").uppercased()
@@ -411,7 +451,22 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
+                // Stream the body and abort past the cap instead of loading
+                // an unbounded response into memory.
+                let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                if response.expectedContentLength > Int64(Self.maxXHRResponseBytes) {
+                    throw URLError(.dataLengthExceedsMaximum)
+                }
+                var data = Data()
+                if response.expectedContentLength > 0 {
+                    data.reserveCapacity(Int(response.expectedContentLength))
+                }
+                for try await byte in bytes {
+                    data.append(byte)
+                    if data.count > Self.maxXHRResponseBytes {
+                        throw URLError(.dataLengthExceedsMaximum)
+                    }
+                }
                 let http = response as? HTTPURLResponse
                 let text = String(data: data, encoding: .utf8)
                     ?? String(data: data, encoding: .isoLatin1)
@@ -441,6 +496,52 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
                 ])
             }
         }
+    }
+
+    private func deliverXHRError(reqId: String, message: String) {
+        deliverXHR(reqId: reqId, payload: [
+            "readyState": 4,
+            "status": 0,
+            "statusText": "",
+            "responseText": "",
+            "error": message,
+        ])
+    }
+
+    /// @connect entries declared by the script. Newly imported scripts
+    /// carry them in `connects`; scripts stored before that field existed
+    /// may still have the header inside `code`, so fall back to scanning
+    /// comment lines there. Empty means "not declared" = unrestricted
+    /// (beyond the source validation in the message handler).
+    private static func declaredConnects(for script: LNUserscript) -> [String] {
+        if let connects = script.connects, !connects.isEmpty { return connects }
+        var entries: [String] = []
+        for rawLine in script.code.split(separator: "\n") {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("//"), let range = line.range(of: "@connect") else { continue }
+            let value = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
+            if let entry = value.split(whereSeparator: { $0.isWhitespace }).first {
+                entries.append(String(entry))
+            }
+        }
+        return entries
+    }
+
+    /// One @connect entry vs a target host. Entries may be `*`,
+    /// `example.com` (that host and its subdomains), `*.example.com`,
+    /// or carry a scheme/port/path, which are ignored.
+    private static func connectEntry(_ entry: String, allows host: String) -> Bool {
+        var value = entry.trimmingCharacters(in: .whitespaces).lowercased()
+        if value == "*" { return true }
+        if let range = value.range(of: "://") { value = String(value[range.upperBound...]) }
+        if let slash = value.firstIndex(of: "/") { value = String(value[..<slash]) }
+        if let colon = value.lastIndex(of: ":"), !value.hasSuffix("]") {
+            value = String(value[..<colon])
+        }
+        if value.hasPrefix("*.") { value = String(value.dropFirst(2)) }
+        if value.hasPrefix("["), value.hasSuffix("]") { value = String(value.dropFirst().dropLast()) }
+        guard !value.isEmpty else { return false }
+        return host == value || host.hasSuffix("." + value)
     }
 
     private func deliverXHR(reqId: String, payload: [String: Any]) {

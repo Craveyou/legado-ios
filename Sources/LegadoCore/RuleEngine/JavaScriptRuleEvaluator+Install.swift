@@ -45,18 +45,49 @@ extension JavaScriptRuleEvaluator {
         )
     }
 
-    func installCookie(in context: JSContext) {
+    /// Registrable domains a rule script may touch cookies for: the
+    /// current page (base URL) and its own book source. A script for one
+    /// site must not read, plant, or delete another site's login cookies.
+    /// When neither is known (context-free evaluation) there is no site
+    /// to scope to, so access is left as-is rather than breaking the API.
+    static func allowedCookieDomains(_ executionContext: RuleExecutionContext) -> Set<String> {
+        [executionContext.baseURL, executionContext.source?.bookSourceUrl ?? ""]
+            .compactMap { cookieHost(of: $0) }
+            .map { LegadoCookieStore.persistenceDomain(for: $0) }
+            .reduce(into: Set<String>()) { $0.insert($1) }
+    }
+
+    static func cookieTargetAllowed(_ target: String, allowedDomains: Set<String>) -> Bool {
+        guard !allowedDomains.isEmpty else { return true }
+        guard let host = cookieHost(of: target) else { return false }
+        return allowedDomains.contains(LegadoCookieStore.persistenceDomain(for: host))
+    }
+
+    private static func cookieHost(of value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let host = URL(string: trimmed)?.host, !host.isEmpty { return host.lowercased() }
+        // Bare host or host/path, as java.getCookie(tag) commonly receives.
+        return URL(string: "https://" + trimmed)?.host?.lowercased()
+    }
+
+    func installCookie(in context: JSContext, executionContext: RuleExecutionContext) {
+        let allowedDomains = Self.allowedCookieDomains(executionContext)
         let object = JSValue(newObjectIn: context)
         let getCookie: @convention(block) (String) -> String = {
-            LegadoCookieStore.shared.cookieHeader(for: $0)
+            Self.cookieTargetAllowed($0, allowedDomains: allowedDomains)
+                ? LegadoCookieStore.shared.cookieHeader(for: $0) : ""
         }
         let getKey: @convention(block) (String, String) -> String = {
-            LegadoCookieStore.shared.cookie(for: $0, key: $1)
+            Self.cookieTargetAllowed($0, allowedDomains: allowedDomains)
+                ? LegadoCookieStore.shared.cookie(for: $0, key: $1) : ""
         }
         let setCookie: @convention(block) (String, String?) -> Void = { url, value in
+            guard Self.cookieTargetAllowed(url, allowedDomains: allowedDomains) else { return }
             LegadoCookieStore.shared.setCookie(value ?? "", for: url)
         }
         let removeCookie: @convention(block) (String) -> Void = {
+            guard Self.cookieTargetAllowed($0, allowedDomains: allowedDomains) else { return }
             LegadoCookieStore.shared.removeCookies(for: $0)
         }
         object?.setObject(getCookie, forKeyedSubscript: "getCookie" as NSString)
@@ -253,13 +284,17 @@ extension JavaScriptRuleEvaluator {
         let urlEncode: @convention(block) (String) -> String = {
             Self.formURLEncode($0)
         }
+        let allowedCookieDomains = Self.allowedCookieDomains(executionContext)
         let getCookieHeader: @convention(block) (String) -> String = {
-            LegadoCookieStore.shared.cookieHeader(for: $0)
+            Self.cookieTargetAllowed($0, allowedDomains: allowedCookieDomains)
+                ? LegadoCookieStore.shared.cookieHeader(for: $0) : ""
         }
         let getCookieValue: @convention(block) (String, String) -> String = {
-            LegadoCookieStore.shared.cookie(for: $0, key: $1)
+            Self.cookieTargetAllowed($0, allowedDomains: allowedCookieDomains)
+                ? LegadoCookieStore.shared.cookie(for: $0, key: $1) : ""
         }
         let setCookie: @convention(block) (String, String) -> Void = {
+            guard Self.cookieTargetAllowed($0, allowedDomains: allowedCookieDomains) else { return }
             LegadoCookieStore.shared.setCookie($1, for: $0)
         }
         let ajax: @convention(block) (Any?, Any?) -> String = { value, timeoutValue in
