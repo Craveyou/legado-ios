@@ -41,7 +41,11 @@ final class LNBrowserModel: ObservableObject {
         if text.contains("."), !text.contains(" ") {
             if let url = URL(string: "https://" + text) { return url }
         }
-        let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
+        // urlQueryAllowed leaves & = + ? # untouched, which would split
+        // the search term into extra query parameters / a fragment.
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+?#")
+        let encoded = text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
         return URL(string: Self.searchTemplate + encoded)
     }
 

@@ -142,8 +142,9 @@ final class ReadingActivityModel: ObservableObject {
         sessions.removeValue(forKey: book.bookUrl)
     }
 
-    func removeHistory(bookName: String) async {
-        let updated = readRecords.filter { $0.bookName != bookName }
+    func removeHistory(bookName: String, bookKey: String? = nil) async {
+        let identity = bookKey ?? bookName
+        let updated = readRecords.filter { $0.identityKey != identity }
         await persistRecords(updated)
     }
 
@@ -160,6 +161,7 @@ final class ReadingActivityModel: ObservableObject {
             milliseconds,
             deviceID: deviceID,
             bookName: book.name,
+            bookKey: book.bookUrl,
             now: Int64(now.timeIntervalSince1970 * 1_000),
             to: readRecords
         )

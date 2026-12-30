@@ -1,5 +1,5 @@
 #!/bin/zsh
-# 小浣熊阅读 — 快速增量出包（推荐日常改代码用这个）
+# 熊猫阅读 — 快速增量出包（推荐日常改代码用这个）
 # 与 build_local.sh 的区别：用 xcodebuild build + 固定 DerivedData，真正复用增量缓存。
 # 实测（本机 Xcode 26.5）：首次建缓存 453 秒；之后改一行业务代码 191 秒（依赖不再重编，仅主 App 慢）。
 # 对比：build_local.sh 用 archive 模式，每次都全量重编依赖，实测恒为 ~430 秒。日常优先用本脚本。
@@ -24,7 +24,6 @@ xcodebuild \
   DEVELOPMENT_TEAM="" \
   PROVISIONING_PROFILE="" \
   COMPILER_INDEX_STORE_ENABLE=NO \
-  IPHONEOS_DEPLOYMENT_TARGET=15.0 \
   build
 
 echo "==> 打包 IPA"

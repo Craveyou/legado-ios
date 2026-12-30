@@ -359,34 +359,43 @@ public struct Bookmark: Codable, Hashable, Identifiable, Sendable {
 public struct ReadRecord: Codable, Hashable, Identifiable, Sendable {
     public var deviceId: String
     public var bookName: String
+    /// Stable per-book identity (book URL). Optional for records saved
+    /// before this field existed; those fall back to the title, which
+    /// merged different books that share a name into one history entry.
+    public var bookKey: String?
     public var readTime: Int64
     public var lastRead: Int64
     public var dailyReadTimes: [String: Int64]
 
-    public var id: String { "\(deviceId)\u{0}\(bookName)" }
+    public var id: String { "\(deviceId)\u{0}\(bookKey ?? bookName)" }
+    /// Grouping identity: book URL when known, else the legacy title.
+    public var identityKey: String { bookKey ?? bookName }
 
     public init(
         deviceId: String,
         bookName: String,
+        bookKey: String? = nil,
         readTime: Int64 = 0,
         lastRead: Int64? = nil,
         dailyReadTimes: [String: Int64] = [:]
     ) {
         self.deviceId = deviceId
         self.bookName = bookName
+        self.bookKey = bookKey
         self.readTime = readTime
         self.lastRead = lastRead ?? Int64(Date().timeIntervalSince1970 * 1_000)
         self.dailyReadTimes = dailyReadTimes
     }
 
     private enum CodingKeys: String, CodingKey {
-        case deviceId, bookName, readTime, lastRead, dailyReadTimes
+        case deviceId, bookName, bookKey, readTime, lastRead, dailyReadTimes
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         deviceId = try values.decodeIfPresent(String.self, forKey: .deviceId) ?? ""
         bookName = try values.decodeIfPresent(String.self, forKey: .bookName) ?? ""
+        bookKey = try values.decodeIfPresent(String.self, forKey: .bookKey)
         readTime = try values.decodeIfPresent(Int64.self, forKey: .readTime) ?? 0
         lastRead = try values.decodeIfPresent(Int64.self, forKey: .lastRead) ?? 0
         dailyReadTimes = try values.decodeIfPresent([String: Int64].self, forKey: .dailyReadTimes) ?? [:]
@@ -395,13 +404,15 @@ public struct ReadRecord: Codable, Hashable, Identifiable, Sendable {
 
 public struct ReadRecordSummary: Hashable, Identifiable, Sendable {
     public var bookName: String
+    public var bookKey: String?
     public var readTime: Int64
     public var lastRead: Int64
 
-    public var id: String { bookName }
+    public var id: String { bookKey ?? bookName }
 
-    public init(bookName: String, readTime: Int64, lastRead: Int64) {
+    public init(bookName: String, bookKey: String? = nil, readTime: Int64, lastRead: Int64) {
         self.bookName = bookName
+        self.bookKey = bookKey
         self.readTime = readTime
         self.lastRead = lastRead
     }

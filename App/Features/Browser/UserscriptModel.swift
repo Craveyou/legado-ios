@@ -207,7 +207,15 @@ enum LNUserscriptMatcher {
             pathPart = String(rest[slash...])
             rest = String(rest[..<slash])
         }
-        let hostPart = rest.lowercased()
+        // Optional :port in the pattern host (e.g. example.com:8080,
+        // *.example.com:*, localhost:*). Without splitting it off, the
+        // port stayed glued to the host and such patterns never matched.
+        var hostPart = rest.lowercased()
+        var portPart: String?
+        if let colon = hostPart.lastIndex(of: ":") {
+            portPart = String(hostPart[hostPart.index(after: colon)...])
+            hostPart = String(hostPart[..<colon])
+        }
 
         // scheme
         let urlScheme = (url.scheme ?? "").lowercased()
@@ -226,6 +234,13 @@ enum LNUserscriptMatcher {
             } else if hostPart != urlHost {
                 return false
             }
+        }
+
+        // port: "*" or absent matches any; a number must equal the
+        // URL's effective port (explicit, else scheme default).
+        if let portPart, portPart != "*" {
+            let effectivePort = url.port ?? (urlScheme == "https" ? 443 : 80)
+            guard Int(portPart) == effectivePort else { return false }
         }
 
         // path + query

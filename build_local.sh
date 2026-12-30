@@ -1,5 +1,5 @@
 #!/bin/zsh
-# 小浣熊阅读（legado-ios）本地出包脚本 — 替代 GitHub CI
+# 熊猫阅读（legado-ios）本地出包脚本 — 替代 GitHub CI
 # 用法：在 Mac 终端执行  zsh build_local.sh
 # 产物：./Legado-unsigned.ipa（未签名，供 Sideloadly / AltStore 重签安装）
 set -euo pipefail
@@ -28,7 +28,6 @@ xcodebuild \
   DEVELOPMENT_TEAM="" \
   PROVISIONING_PROFILE="" \
   COMPILER_INDEX_STORE_ENABLE=NO \
-  IPHONEOS_DEPLOYMENT_TARGET=15.0 \
   "${BUILD_ACTION[@]}"
 
 echo "==> 2/3 定位 .app 并校验 arm64"
@@ -41,6 +40,9 @@ echo "==> 3/3 打包成 unsigned IPA"
 rm -rf "$ROOT/.ipa_tmp"
 mkdir -p "$ROOT/.ipa_tmp/Payload"
 ditto "$APP" "$ROOT/.ipa_tmp/Payload/$(basename "$APP")"
+# zip updates an existing archive in place, leaving stale entries from
+# the previous build; remove it first so the IPA is exactly this build.
+rm -f "$IPA"
 (cd "$ROOT/.ipa_tmp" && zip -q -r "$IPA" Payload)
 rm -rf "$ROOT/.ipa_tmp"
 

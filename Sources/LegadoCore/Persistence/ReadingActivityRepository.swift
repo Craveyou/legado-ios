@@ -64,10 +64,11 @@ public struct ReadingActivityService: Sendable {
     }
 
     public func summaries(_ records: [ReadRecord]) -> [ReadRecordSummary] {
-        Dictionary(grouping: records, by: \.bookName)
-            .map { name, values in
+        Dictionary(grouping: records, by: \.identityKey)
+            .map { key, values in
                 ReadRecordSummary(
-                    bookName: name,
+                    bookName: values.first?.bookName ?? key,
+                    bookKey: values.first?.bookKey,
                     readTime: values.reduce(0) { $0 + max($1.readTime, 0) },
                     lastRead: values.map(\.lastRead).max() ?? 0
                 )
@@ -101,6 +102,7 @@ public struct ReadingActivityService: Sendable {
         _ elapsedMilliseconds: Int64,
         deviceID: String,
         bookName: String,
+        bookKey: String? = nil,
         now: Int64,
         to records: [ReadRecord],
         calendar: Calendar = .current
@@ -111,7 +113,10 @@ public struct ReadingActivityService: Sendable {
             for: Date(timeIntervalSince1970: Double(now) / 1_000),
             calendar: calendar
         )
-        if let index = updated.firstIndex(where: { $0.deviceId == deviceID && $0.bookName == bookName }) {
+        let identity = bookKey ?? bookName
+        if let index = updated.firstIndex(where: { $0.deviceId == deviceID && $0.identityKey == identity }) {
+            // Adopt the stable key into a legacy title-only record.
+            if updated[index].bookKey == nil { updated[index].bookKey = bookKey }
             updated[index].readTime += elapsedMilliseconds
             updated[index].lastRead = now
             updated[index].dailyReadTimes[day, default: 0] += elapsedMilliseconds
@@ -119,6 +124,7 @@ public struct ReadingActivityService: Sendable {
             updated.append(.init(
                 deviceId: deviceID,
                 bookName: bookName,
+                bookKey: bookKey,
                 readTime: elapsedMilliseconds,
                 lastRead: now,
                 dailyReadTimes: [day: elapsedMilliseconds]
@@ -165,7 +171,7 @@ public struct ReadingActivityService: Sendable {
             todayReadTime: dailyTotals[todayKey, default: 0],
             currentStreak: streak,
             totalReadTime: records.reduce(0) { $0 + max($1.readTime, 0) },
-            bookCount: Set(records.lazy.map(\.bookName).filter { !$0.isEmpty }).count,
+            bookCount: Set(records.lazy.map(\.identityKey).filter { !$0.isEmpty }).count,
             recentDays: recentDays
         )
     }

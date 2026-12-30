@@ -75,13 +75,15 @@ final class LNUserscriptRuntime: NSObject, WKScriptMessageHandler {
         if !Self.isSameDocumentURL(url, webView.url) {
             navigationGeneration += 1
         }
+        let controller = webView.configuration.userContentController
+        // Always clear the previous page's scripts first, including for
+        // about:blank: returning early here left the last page's user
+        // scripts installed, so they ran again in the blank document.
+        controller.removeAllUserScripts()
         if url.absoluteString == "about:blank" {
             installedScriptIDs = []
             return
         }
-
-        let controller = webView.configuration.userContentController
-        controller.removeAllUserScripts()
 
         let matched = store.scripts(for: url)
         installedScriptIDs = Set(matched.map(\.id))

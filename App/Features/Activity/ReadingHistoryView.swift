@@ -92,7 +92,7 @@ struct ReadingHistoryView: View {
             Button("删除", role: .destructive) {
                 guard let record = pendingDelete else { return }
                 pendingDelete = nil
-                Task { await activity.removeHistory(bookName: record.bookName) }
+                Task { await activity.removeHistory(bookName: record.bookName, bookKey: record.bookKey) }
             }
         } message: {
             Text("确定删除“\(pendingDelete?.bookName ?? "")”的阅读记录吗？")
@@ -100,7 +100,7 @@ struct ReadingHistoryView: View {
     }
 
     @ViewBuilder private func destination(for record: ReadRecordSummary) -> some View {
-        if let book = books.books.first(where: { $0.name == record.bookName }) {
+        if let book = books.books.first(where: { record.bookKey != nil ? $0.bookUrl == record.bookKey : $0.name == record.bookName }) {
             BookshelfReadView(book: book)
         } else {
             ContentUnavailableView("书籍已不在书架",
