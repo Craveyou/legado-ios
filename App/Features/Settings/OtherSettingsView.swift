@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WebKit
 import UniformTypeIdentifiers
 
@@ -187,6 +188,7 @@ struct BackupRestoreView: View {
     @State private var statusMessage: String?
     @State private var isWorking = false
     @State private var showImporter = false
+    @State private var pendingImportURL: URL?
     @State private var exportURL: URL?
 
     /// 阅读排版相关的 UserDefaults 键白名单（与阅读器 @AppStorage 一致）
@@ -240,10 +242,25 @@ struct BackupRestoreView: View {
         .navigationBarTitleDisplayMode(.inline)
         .disabled(isWorking)
         .overlay { if isWorking { ProgressView("正在处理…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
-            switch result {
-            case .success(let url): Task { await importBackup(url) }
-            case .failure(let error): statusMessage = "选择文件失败：\(error.localizedDescription)"
+        .sheet(isPresented: $showImporter, onDismiss: {
+            // 与 Compatibility.swift 的文件选择器一致：等选择器完全消失后再
+            // 更新 Form，避免在转场中途移除其呈现者。
+            guard let url = pendingImportURL else { return }
+            pendingImportURL = nil
+            Task {
+                await importBackup(url)
+                Self.removeTemporaryPickerCopy(url)
+            }
+        }) {
+            // 部分文件提供器把导出的备份只标记为普通数据（public.data），
+            // 甚至不支持原地打开。用系统单选副本模式（[.item] + asCopy）
+            // 兼容这类提供器，选中后再在 importBackup 里校验扩展名与内容。
+            BackupImportPicker { urls in
+                pendingImportURL = urls.first
+                showImporter = false
+            } onCancel: {
+                pendingImportURL = nil
+                showImporter = false
             }
         }
     }
@@ -308,9 +325,17 @@ struct BackupRestoreView: View {
     // MARK: 导入
 
     @MainActor private func importBackup(_ url: URL) async {
+        guard !isWorking else { return }
         isWorking = true
         defer { isWorking = false }
         do {
+            // 选择器放宽到 [.item] 后，先按扩展名挡住误选的文件/文件夹，
+            // 再读内容并校验 app 标记与键白名单。
+            guard url.isFileURL, !url.hasDirectoryPath,
+                  url.pathExtension.lowercased() == "json" else {
+                throw NSError(domain: "backup", code: 2,
+                              userInfo: [NSLocalizedDescriptionKey: "请选择 .json 熊猫阅读备份文件"])
+            }
             let secured = url.startAccessingSecurityScopedResource()
             defer { if secured { url.stopAccessingSecurityScopedResource() } }
             let raw = try Data(contentsOf: url)
@@ -392,6 +417,56 @@ struct BackupRestoreView: View {
         } catch {
             statusMessage = "导入失败：\(error.localizedDescription)"
             DiagnosticLog.shared.record(.error, category: "备份", message: error.localizedDescription)
+        }
+    }
+
+    /// 只删除选择器给的临时副本，绝不删除用户原文件：副本模式下原文件
+    /// 不会被传入，这里再限定路径必须位于临时目录内。
+    private static func removeTemporaryPickerCopy(_ url: URL) {
+        let manager = FileManager.default
+        if url.isFileURL, !url.hasDirectoryPath,
+           url.standardizedFileURL.pathComponents.starts(
+               with: manager.temporaryDirectory.standardizedFileURL.pathComponents) {
+            try? manager.removeItem(at: url)
+        }
+    }
+}
+
+/// 备份导入的文件选择器：系统单选副本模式。
+/// 上游 Aminark/legado-ios #57/#59 的最终形态——部分文件提供器把导出的
+/// 备份只报告为 public.data、或不支持原地打开，SwiftUI .fileImporter
+/// 会把文件置灰或选不中；改为 UIDocumentPickerViewController 以
+/// [.item] + asCopy 打开，兼容性校验移到选中之后（扩展名 + 内容标记）。
+private struct BackupImportPicker: UIViewControllerRepresentable {
+    let onPick: @MainActor ([URL]) -> Void
+    let onCancel: @MainActor () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    @MainActor
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let parent: BackupImportPicker
+
+        init(parent: BackupImportPicker) { self.parent = parent }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.onCancel()
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController,
+                            didPickDocumentsAt urls: [URL]) {
+            parent.onPick(urls)
         }
     }
 }
