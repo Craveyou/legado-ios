@@ -181,7 +181,8 @@ private struct ReadingLocalBookFilePicker: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         // Keep source JSON out of the local-book picker.
         let epub = UTType(filenameExtension: "epub") ?? UTType(importedAs: "org.idpf.epub-container")
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.plainText, epub], asCopy: true)
+        let cbz = UTType(filenameExtension: "cbz") ?? UTType(importedAs: "com.macitbetter.cbz-archive")
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.plainText, epub, cbz, .zip], asCopy: true)
         picker.allowsMultipleSelection = true
         picker.shouldShowFileExtensions = true
         picker.delegate = context.coordinator

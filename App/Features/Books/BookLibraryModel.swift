@@ -163,7 +163,7 @@ final class BookLibraryModel: ObservableObject {
             }
             for book in books where book.origin == "local" && book.coverUrl?.isEmpty != false {
                 guard !Task.isCancelled, let url = URL(string: book.bookUrl),
-                      url.isFileURL, url.pathExtension.lowercased() == "epub" else { continue }
+                      url.isFileURL, ["epub", "cbz", "zip"].contains(url.pathExtension.lowercased()) else { continue }
                 if let cover = try? await Task.detached(priority: .utility, operation: { [localService] in
                     try localService.loadCover(at: url)
                 }).value {
@@ -631,6 +631,48 @@ final class BookLibraryModel: ObservableObject {
             }
         }
         errorMessage = failures.isEmpty ? nil : failures.joined(separator: "\n")
+    }
+
+    /// Merges several picked CBZ / ZIP archives into one multi-volume comic
+    /// (each source archive becomes a chapter folder) and shelves it.
+    func importMergedComicArchives(_ files: [LocalBookImportFile], seriesName: String) async {
+        // Keep the picker grants alive through the merge.
+        defer { withExtendedLifetime(files) {} }
+        let urls = files.map(\.url).filter { LocalBookService.isComicArchive($0) }
+        guard !urls.isEmpty else {
+            errorMessage = ComicArchiveError.noImages.localizedDescription
+            return
+        }
+        await waitForSourceSwitch()
+        let directory = localDirectory
+        let reserved = Set(books.compactMap { book -> String? in
+            guard book.origin == "local", let url = URL(string: book.bookUrl) else { return nil }
+            return url.lastPathComponent
+        })
+        do {
+            let mergedURL = try await Task.detached(priority: .userInitiated) {
+                try ComicArchiveBook.mergeArchives(
+                    at: urls,
+                    seriesName: seriesName,
+                    into: directory,
+                    reserving: reserved
+                )
+            }.value
+            // Same Documents backup as a regular picked import, so a
+            // container reset can still heal this book by filename.
+            backupLocalBookToDocuments(mergedURL)
+            do {
+                try await addLocalFile(at: mergedURL)
+                errorMessage = nil
+            } catch {
+                if let staged = try? await localFiles.stageRemoval(mergedURL) {
+                    try? await localFiles.finishRemoval(staged)
+                }
+                throw error
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func addLocalFile(at url: URL) async throws {

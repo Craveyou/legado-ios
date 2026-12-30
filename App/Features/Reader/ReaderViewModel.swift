@@ -35,7 +35,9 @@ final class ReaderViewModel: ObservableObject {
     var imageSource: BookSource { BookSource(bookSourceUrl: book.origin, bookSourceName: book.originName) }
 
     private func updateImageBlocks() {
-        let allowBareURLs = book.readConfig?.imageStyle?.uppercased() == "FULL"
+        // Local comics (type 2) are image chapters even if their read
+        // config was reset and lost the FULL image style.
+        let allowBareURLs = book.type == 2 || book.readConfig?.imageStyle?.uppercased() == "FULL"
         guard allowBareURLs || content.range(of: "<img", options: .caseInsensitive) != nil
                 || content.range(of: "<mip-img", options: .caseInsensitive) != nil
                 || content.contains("://") else {

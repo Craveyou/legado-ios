@@ -50,12 +50,13 @@ struct LegadoApp: App {
                 }
                 .onOpenURL { url in
                     Task {
-                        if url.isFileURL && url.pathExtension.lowercased() == "epub" {
+                        if url.isFileURL && ["epub", "cbz", "zip"].contains(url.pathExtension.lowercased()) {
                             let file = LocalBookImportFile(url: url)
                             await bookLibrary.load()
                             await bookLibrary.importPickedLocalFiles([file])
+                            let successTitle = url.pathExtension.lowercased() == "epub" ? "EPUB 已加入书架" : "漫画已加入书架"
                             notices.notice = .init(kind: bookLibrary.errorMessage == nil ? .success : .error,
-                                                   title: bookLibrary.errorMessage == nil ? "EPUB 已加入书架" : "导入失败",
+                                                   title: bookLibrary.errorMessage == nil ? successTitle : "导入失败",
                                                    detail: bookLibrary.errorMessage ?? url.lastPathComponent)
                             return
                         }

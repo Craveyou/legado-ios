@@ -130,6 +130,8 @@ extension ReaderView {
                 showsReaderMenu = false
                 showsContentSearch = true
             }
+            // Comic chapters are image markup, not searchable prose.
+            .disabled(model.hasImageContent)
             if book.origin == "local", URL(string: book.bookUrl)?.pathExtension.lowercased() == "epub" {
                 Button("本章插图", systemImage: "photo.on.rectangle") {
                     showsReaderMenu = false

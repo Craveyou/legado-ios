@@ -89,7 +89,7 @@ public struct ChapterImageParser: Sendable {
         let address = baseURL.map { LegadoURLBuilder.resolve(value, against: $0) } ?? value
         // Request options are interpreted by LegadoURLBuilder when loading.
         let scheme = address.prefix(while: { $0 != ":" }).lowercased()
-        guard ["http", "https", "data"].contains(scheme) else { return nil }
+        guard ["http", "https", "data", ComicArchiveBook.archiveImageScheme].contains(scheme) else { return nil }
         if scheme == "data", !address.lowercased().hasPrefix("data:image/") { return nil }
         return address
     }
@@ -154,6 +154,17 @@ public struct ChapterImageLoader: Sendable {
     }
 
     public func load(_ address: String, source: BookSource, book: Book, chapter: BookChapter) async throws -> Data {
+        // Local CBZ / ZIP comic pages are read straight from the archive on
+        // disk; they never touch the network path (or its decode scripts).
+        // The archive reader enforces the same 32 MB per-image cap.
+        if let entryPath = ComicArchiveBook.entryPath(fromImageAddress: address) {
+            guard let archiveURL = URL(string: book.bookUrl), archiveURL.isFileURL else {
+                throw LocalBookError.missingFile
+            }
+            let data = try await ComicArchiveImageStore.shared.imageData(forEntryPath: entryPath, in: archiveURL)
+            guard !data.isEmpty else { throw ChapterImageError.emptyImage }
+            return data
+        }
         // data: URIs bypass the transport cap; reject an oversized one
         // before base64 decoding expands it further (4/3 overhead + header).
         if address.lowercased().hasPrefix("data:"),
