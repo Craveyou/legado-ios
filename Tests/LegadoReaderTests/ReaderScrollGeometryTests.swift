@@ -100,6 +100,173 @@ final class ReaderPagingGeometryTests: XCTestCase {
         XCTAssertEqual(currentPage, pages.count - 1)
         XCTAssertEqual(view.contentOffset.y, pages[pages.count - 2].offset, accuracy: 0.5)
     }
+    // Upstream 48c6178 introduced the pacer; a89f13f capped it. These
+    // assertions are the a89f13f final values, not the 48c6178 ones.
+    func testRapidTurnPacerAcceleratesDuringBurstAndResetsAfterPause() {
+        var pacer = ReaderRapidTurnPacer()
+        let first = pacer.recordTurn(1, at: 10.0)
+        XCTAssertEqual(first, 1.0, accuracy: 0.001)
+        XCTAssertEqual(pacer.streak, 0)
+
+        var previous = first
+        for step in 1...5 {
+            let next = pacer.recordTurn(1, at: 10.0 + Double(step) * 0.14)
+            XCTAssertGreaterThan(next, previous, "Consecutive rapid taps should monotonically accelerate")
+            previous = next
+        }
+        XCTAssertEqual(previous, 2, accuracy: 0.001)
+        XCTAssertEqual(pacer.recordTurn(1, at: 10.8), 2)
+        XCTAssertEqual(pacer.currentMultiplier(at: 10.85), 2)
+        // Reversing direction restores normal speed immediately.
+        XCTAssertEqual(pacer.recordTurn(-1, at: 10.9), 1)
+        XCTAssertEqual(pacer.recordTurn(-1, at: 11.0), 1.25)
+        // Pausing beyond the burst window also restores normal speed.
+        XCTAssertEqual(pacer.currentMultiplier(at: 11.35), 1)
+        XCTAssertEqual(pacer.recordTurn(-1, at: 11.35), 1)
+        XCTAssertEqual(pacer.streak, 0)
+    }
+
+    func testRapidTurnDurationStaysVisibleEvenWithQueuedTaps() {
+        // Cover/slide base 0.30s and curl base 0.38s in this reader; even
+        // an absurd requested multiplier is clamped to 2x (a89f13f).
+        XCTAssertEqual(ReaderRapidTurnPacer.turnDuration(base: 0.30, speedMultiplier: 8), 0.15, accuracy: 0.001)
+        XCTAssertEqual(ReaderRapidTurnPacer.turnDuration(base: 0.38, speedMultiplier: 8), 0.19, accuracy: 0.001)
+        XCTAssertEqual(ReaderRapidTurnPacer.turnDuration(base: 0.30, speedMultiplier: 1), 0.30, accuracy: 0.001)
+        XCTAssertEqual(ReaderRapidTurnPacer.turnDuration(base: 0.30, speedMultiplier: 0.5), 0.30, accuracy: 0.001)
+    }
+
+    func testRapidTappingQueuesAndAdvancesMultiplePages() async throws {
+        let text = String(repeating: "连点翻页应当逐页排队执行，不能丢页也不能闪过。\n", count: 80)
+        var currentPage = 1
+        var totalPages = 1
+        let reader = pagedReader(
+            text: text, title: "第一章", animation: 0,
+            currentPage: Binding(get: { currentPage }, set: { currentPage = $0 }),
+            totalPages: Binding(get: { totalPages }, set: { totalPages = $0 }))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let host = UIHostingController(rootView: reader)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let view = try XCTUnwrap(findTextView(host.view))
+        let coordinator = try XCTUnwrap(view.delegate as? ReaderTextView.Coordinator)
+        defer { coordinator.invalidate() }
+        let pages = ReaderTextPage.layout(in: view, height: view.bounds.height - 32)
+        XCTAssertGreaterThan(pages.count, 4)
+        // Three taps inside one animation: first turns, other two queue.
+        coordinator.turnPage(1)
+        coordinator.turnPage(1)
+        coordinator.turnPage(1)
+        XCTAssertEqual(coordinator.pendingTurnCount, 2)
+        for _ in 0..<200 where abs(view.contentOffset.y - pages[3].offset) > 0.5 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(view.contentOffset.y, pages[3].offset, accuracy: 0.5)
+        XCTAssertEqual(coordinator.pendingTurnCount, 0)
+        for _ in 0..<100 where currentPage != 4 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(currentPage, 4)
+    }
+
+    func testBackwardTurnFromPendingRestoreUsesLastPageNotChapterStart() async throws {
+        // 9500ac1/aba987c: turning back right after a chapter swap, before
+        // the scheduled restore applies, must land on the page before the
+        // last -- not flash/land on the chapter start.
+        let text = String(repeating: "正文第一行，回翻应当显示本章最后一页。\n", count: 70) + "尾声。"
+        let reader = pagedReader(text: text, title: "第一章", animation: 4, requestedPosition: 0)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let host = UIHostingController(rootView: reader)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let view = try XCTUnwrap(findTextView(host.view))
+        let coordinator = try XCTUnwrap(view.delegate as? ReaderTextView.Coordinator)
+        defer { coordinator.invalidate() }
+        let pages = ReaderTextPage.layout(in: view, height: view.bounds.height - 32)
+        XCTAssertGreaterThan(pages.count, 2)
+        XCTAssertEqual(view.contentOffset.y, pages[0].offset, accuracy: 0.5)
+        // Schedule a restore to the last page and turn back before the
+        // restore's async block can run.
+        coordinator.scroll(to: Int.max, in: view)
+        coordinator.turnPage(-1)
+        XCTAssertEqual(view.contentOffset.y, pages[pages.count - 2].offset, accuracy: 0.5)
+        // The cancelled restore must not snap back to the last page.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(view.contentOffset.y, pages[pages.count - 2].offset, accuracy: 0.5)
+    }
+
+    func testEqualHeightChapterReplacementRestoresLastPage() async throws {
+        // aba987c: identical body heights may never trigger another size
+        // notification; the restore must still settle on the last page.
+        let text = String(repeating: "正文第一行，回翻应当显示本章最后一页。\n", count: 70) + "尾声。"
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let host = UIHostingController(rootView: pagedReader(text: text, title: "第二章", animation: 0))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let view = try XCTUnwrap(findTextView(host.view))
+        let coordinator = try XCTUnwrap(view.delegate as? ReaderTextView.Coordinator)
+        defer { coordinator.invalidate() }
+        let pages = ReaderTextPage.layout(in: view, height: view.bounds.height - 32)
+        let last = try XCTUnwrap(pages.last)
+        host.rootView = pagedReader(text: text, title: "第一章", animation: 0, requestedPosition: Int.max)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        for _ in 0..<100 where abs(view.contentOffset.y - last.offset) > 0.5 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(view.contentOffset.y, last.offset, accuracy: 0.5)
+        // And it stays there after the turn/animation window passes.
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(view.contentOffset.y, last.offset, accuracy: 0.5)
+    }
+
+    func testReaderTapZoneCenterEdgesAndNormalization() {
+        let bounds = CGRect(x: 0, y: 500, width: 390, height: 844)
+        // Points are in content coordinates; bounds.minY is the offset.
+        XCTAssertEqual(ReaderTapZone.action(at: CGPoint(x: 195, y: 500 + 422), in: bounds,
+                                            clickActions: ReaderTapZone.defaultActions), 0)
+        XCTAssertEqual(ReaderTapZone.action(at: CGPoint(x: 380, y: 500 + 422), in: bounds,
+                                            clickActions: ReaderTapZone.defaultActions), 1)
+        XCTAssertEqual(ReaderTapZone.action(at: CGPoint(x: 10, y: 500 + 422), in: bounds,
+                                            clickActions: ReaderTapZone.defaultActions), 2)
+        XCTAssertEqual(ReaderTapZone.normalized(12), -1)
+        XCTAssertEqual(ReaderTapZone.action(at: .zero, in: .zero, clickActions: []), 0)
+    }
+
+    private func findTextView(_ view: UIView) -> UITextView? {
+        (view as? UITextView) ?? view.subviews.lazy.compactMap(findTextView).first
+    }
+
+    private func pagedReader(
+        text: String, title: String, animation: Int, requestedPosition: Int = 0,
+        currentPage: Binding<Int> = .constant(1), totalPages: Binding<Int> = .constant(1)
+    ) -> ReaderTextView {
+        ReaderTextView(
+            text: text, title: title, previousTitle: nil, previousText: "", isPreviousReady: false,
+            continuationTitle: nil, continuationText: "", isContinuationReady: false, isVolume: false,
+            fontSize: 23, fontPath: "", letterSpacing: 0, lineSpacing: 10, paragraphSpacing: 0,
+            paragraphIndent: "　　", paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 16,
+            headerInset: 0, footerInset: 0, fontWeight: 0, titleMode: 0, titleSize: 4,
+            titleTopSpacing: 0, titleBottomSpacing: 24, underlineMode: 0, isSelectable: false,
+            fullJustify: true, pageAnimation: animation, isEInkMode: false,
+            clickActions: ReaderTapZone.defaultActions,
+            backgroundColor: .white, foregroundColor: .black, requestedPosition: requestedPosition,
+            jumpPosition: nil, renderRevision: 0, readerPosition: .constant(0), pageRanges: .constant([]),
+            currentPage: currentPage, totalPages: totalPages, isAutoReading: false,
+            isAutoReadPaused: false, isLoadingNextChapter: false, secondsPerScreen: 10,
+            onReachedEnd: { _ in }, onReachedStart: { _ in }, onEnteredPrevious: { _ in },
+            onEnteredContinuation: { _ in }, onDeferredRender: {}, onCancelNextLoading: {},
+            onPageChanged: {}, onTapAction: { _ in })
+    }
+
 }
 
 private final class BackgroundPhotoProvider: NSItemProvider, @unchecked Sendable {
@@ -418,13 +585,29 @@ final class ReaderScrollGeometryTests: XCTestCase {
               onRetainChapters: { _ in })
     }
 
-    private func configuration(fontSize: Double = 20) -> ReaderTextView {
+    func testTitleTopSpacingShiftsHeadingDownInScrollLayout() {
+        // 05a573d: TextKit 1 ignores paragraphSpacingBefore on paragraph 0,
+        // so without the delegate the heading top spacing did nothing.
+        let chapter = ReaderScrollChapter(id: 0, title: "第一章", content: String(repeating: "正文。\n", count: 20))
+        let plain = ReaderScrollChapterLayout(chapter: chapter, configuration: configuration(titleTopSpacing: 0), width: 390)
+        let spaced = ReaderScrollChapterLayout(chapter: chapter, configuration: configuration(titleTopSpacing: 40), width: 390)
+        let plainHeading = plain.manager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        let spacedHeading = spaced.manager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        XCTAssertEqual(spacedHeading.height - plainHeading.height, 40, accuracy: 0.5)
+        let plainBody = plain.manager.lineFragmentRect(
+            forGlyphAt: plain.manager.glyphIndexForCharacter(at: plain.bodyStart), effectiveRange: nil)
+        let spacedBody = spaced.manager.lineFragmentRect(
+            forGlyphAt: spaced.manager.glyphIndexForCharacter(at: spaced.bodyStart), effectiveRange: nil)
+        XCTAssertEqual(spacedBody.minY - plainBody.minY, 40, accuracy: 0.5)
+    }
+
+    private func configuration(fontSize: Double = 20, titleTopSpacing: Double = 16) -> ReaderTextView {
         .init(text: "", title: "", previousTitle: nil, previousText: "", isPreviousReady: false,
               continuationTitle: nil, continuationText: "", isContinuationReady: false, isVolume: false,
               fontSize: fontSize, fontPath: "", letterSpacing: 0, lineSpacing: 8, paragraphSpacing: 12,
               paragraphIndent: "　　", paddingLeft: 20, paddingRight: 20, paddingTop: 16, paddingBottom: 16,
               headerInset: 0, footerInset: 0, fontWeight: 0, titleMode: 0, titleSize: 4,
-              titleTopSpacing: 16, titleBottomSpacing: 24, underlineMode: 0, isSelectable: false,
+              titleTopSpacing: titleTopSpacing, titleBottomSpacing: 24, underlineMode: 0, isSelectable: false,
               fullJustify: true, pageAnimation: 3, isEInkMode: false, clickActions: Array(repeating: 0, count: 9),
               backgroundColor: .white, foregroundColor: .black, requestedPosition: 0, jumpPosition: nil,
               renderRevision: 0, readerPosition: .constant(0), pageRanges: .constant([]),

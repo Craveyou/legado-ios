@@ -40,6 +40,21 @@ private final class ReaderLayoutTextView: UITextView {
     var onLayout: ((UITextView) -> Void)?
     private var reportedSize = CGSize.zero
     private var reportedContentSize = CGSize.zero
+    // Keep stored properties zero-initialized: UITextView(usingTextLayoutManager:)
+    // can allocate via UIKit's factory path without running non-zero Swift defaults.
+    private var headingSpacingDelegate: ReaderHeadingTopSpacingDelegate?
+
+    /// TextKit 1 drops `paragraphSpacingBefore` on the first paragraph, so
+    /// the chapter heading's top spacing needs the layout-manager delegate
+    /// (upstream 05a573d). Call before installing new attributed text.
+    func configureHeadingTopSpacing(_ spacing: CGFloat) {
+        let delegate = headingSpacingDelegate ?? ReaderHeadingTopSpacingDelegate()
+        headingSpacingDelegate = delegate
+        delegate.topSpacing = spacing
+        if layoutManager.delegate !== delegate {
+            layoutManager.delegate = delegate
+        }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -143,6 +158,7 @@ struct ReaderTextView: UIViewRepresentable {
             && context.coordinator.lastViewportSize != view.bounds.size
         if viewportSizeChanged {
             context.coordinator.lastViewportSize = view.bounds.size
+            context.coordinator.resetRapidTurns()
         }
         let effectivePageAnimation = isEInkMode ? 4 : pageAnimation
         view.isSelectable = false
@@ -238,8 +254,9 @@ struct ReaderTextView: UIViewRepresentable {
             context.coordinator.continuationSectionStart = nil
             context.coordinator.continuationBodyStart = nil
             if showsPrevious {
-                let previousHeading = displaysTitle ? (previousTitle ?? "") + "\n" : ""
-                rendered.append(NSAttributedString(string: previousHeading, attributes: typography.headingAttributes))
+                if displaysTitle, let previousTitle, !previousTitle.isEmpty {
+                    rendered.append(NSAttributedString(string: previousTitle + "\n", attributes: typography.headingAttributes))
+                }
                 context.coordinator.previousBodyStart = rendered.length
                 rendered.append(NSAttributedString(
                     string: previousText.isEmpty ? String(repeating: "\n", count: 80) : previousText,
@@ -258,17 +275,34 @@ struct ReaderTextView: UIViewRepresentable {
             if showsContinuation {
                 rendered.append(NSAttributedString(string: "\n\n", attributes: bodyAttributes))
                 context.coordinator.continuationSectionStart = rendered.length
-                let continuationHeading = displaysTitle ? (continuationTitle ?? "") + "\n" : ""
-                rendered.append(NSAttributedString(string: continuationHeading, attributes: typography.headingAttributes))
+                if displaysTitle, let continuationTitle, !continuationTitle.isEmpty {
+                    rendered.append(NSAttributedString(string: continuationTitle + "\n", attributes: typography.headingAttributes))
+                }
                 context.coordinator.continuationBodyStart = rendered.length
                 rendered.append(NSAttributedString(
                     string: continuationText.isEmpty ? String(repeating: "\n", count: 80) : continuationText,
                     attributes: bodyAttributes
                 ))
             }
+            let startsWithHeading: Bool
+            if showsPrevious {
+                startsWithHeading = displaysTitle && !(previousTitle?.isEmpty ?? true)
+            } else {
+                startsWithHeading = displaysTitle && !title.isEmpty
+            }
+            (view as? ReaderLayoutTextView)?.configureHeadingTopSpacing(
+                startsWithHeading ? typography.titleTopSpacing : 0
+            )
+            if primaryContentChanged {
+                // Queued turns were aimed at the previous chapter's pages.
+                context.coordinator.clearQueuedTurns()
+            }
             context.coordinator.isApplyingContent = true
             view.attributedText = rendered
             context.coordinator.isApplyingContent = false
+            if primaryContentChanged, effectivePageAnimation != 3 {
+                view.layoutIfNeeded()
+            }
             context.coordinator.scroll(
                 to: primaryContentChanged ? requestedPosition : visiblePosition,
                 in: view
@@ -345,6 +379,19 @@ struct ReaderTextView: UIViewRepresentable {
         var needsDeferredRender = false
         var isApplyingContent = false
         private var isTurningPage = false
+        private static let maxQueuedTurns = 3
+        private var rapidPacer = ReaderRapidTurnPacer()
+        private var queuedTurns: [(direction: Int, speed: Double)] = []
+        private var turnGeneration = 0
+        /// Page restore scheduled by `scroll(to:)` but not yet applied.
+        /// A tap that lands in this window must turn from the restore
+        /// target, not from the stale content offset (9500ac1).
+        private var pendingRestorePosition: Int?
+        private var deferredTurnMetrics: (current: Int, total: Int)?
+        private var deferredTurnPosition: (position: Int, pageChanged: Bool)?
+        private var deferredTurnGeneration: Int?
+
+        var pendingTurnCount: Int { queuedTurns.count }
         private var isRenderingAutoPage = false
         private var lastReportedPage: Int?
         private var autoPageProgress: CGFloat = 0
@@ -457,6 +504,11 @@ struct ReaderTextView: UIViewRepresentable {
 
         func invalidate() {
             layoutGeneration &+= 1
+            resetRapidTurns()
+            pendingRestorePosition = nil
+            deferredTurnMetrics = nil
+            deferredTurnPosition = nil
+            deferredTurnGeneration = nil
             resetAutoPage()
             displayLink?.invalidate()
             displayLink = nil
@@ -494,6 +546,7 @@ struct ReaderTextView: UIViewRepresentable {
             guard !view.text.isEmpty else { return }
             layoutGeneration &+= 1
             let generation = layoutGeneration
+            pendingRestorePosition = parent.pageAnimation == 3 ? nil : characterPosition
             let prefix = characterPosition == 0 && parent.pageAnimation == 3
                 ? currentSectionStart
                 : renderedPrefixLength
@@ -504,6 +557,11 @@ struct ReaderTextView: UIViewRepresentable {
             )
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.layoutGeneration == generation else { return }
+                self.pendingRestorePosition = nil
+                // Finish UITextView's own offset adjustments before restoring
+                // the target page; equal-height chapters may never trigger
+                // another size notification (aba987c).
+                if self.parent.pageAnimation != 3 { view.layoutIfNeeded() }
                 view.layoutManager.ensureLayout(for: view.textContainer)
                 if self.parent.pageAnimation != 3 {
                     let pages = self.pages(in: view)
@@ -675,17 +733,28 @@ struct ReaderTextView: UIViewRepresentable {
             }
             let metrics = pageMetrics(for: view)
             reportPage(in: view)
-            if let lastReportedPage, lastReportedPage != metrics.current {
-                self.lastReportedPage = metrics.current
+            let pageChanged = lastReportedPage != nil && lastReportedPage != metrics.current
+            if pageChanged || lastReportedPage == nil {
+                lastReportedPage = metrics.current
+            }
+            let contentCharacter = contentCharacter(at: scrollView.contentOffset, in: view)
+            if isTurningPage, parent.pageAnimation != 3 {
+                // Publishing position/page callbacks mid-turn makes SwiftUI
+                // re-render under the transition (upstream 05a573d deferred
+                // these until the turn overlay finished). Merge and flush
+                // once in finishTurn().
+                let mergedPageChanged = (deferredTurnPosition?.pageChanged ?? false) || pageChanged
+                deferredTurnPosition = (contentCharacter, mergedPageChanged)
+                deferredTurnGeneration = layoutGeneration
+                return
+            }
+            if pageChanged {
                 let generation = layoutGeneration
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.layoutGeneration == generation else { return }
                     self.parent.onPageChanged()
                 }
-            } else if lastReportedPage == nil {
-                lastReportedPage = metrics.current
             }
-            let contentCharacter = contentCharacter(at: scrollView.contentOffset, in: view)
             let renderedCharacter = renderedCharacter(at: scrollView.contentOffset, in: view)
             if let previousBodyStart,
                let previousBodyEnd,
@@ -743,6 +812,11 @@ struct ReaderTextView: UIViewRepresentable {
             }
             #endif
             guard metrics.current != parent.currentPage || metrics.total != parent.totalPages else { return }
+            if isTurningPage, parent.pageAnimation != 3 {
+                deferredTurnMetrics = metrics
+                deferredTurnGeneration = layoutGeneration
+                return
+            }
             let generation = layoutGeneration
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.layoutGeneration == generation else { return }
@@ -866,20 +940,15 @@ struct ReaderTextView: UIViewRepresentable {
         @objc private func tapped(_ gesture: UITapGestureRecognizer) {
             guard let view = textView, gesture.state == .ended else { return }
             let point = gesture.location(in: view)
-            // UIScrollView changes its bounds origin as content scrolls, and
-            // gesture locations use that content coordinate space. Convert
-            // back to viewport coordinates before dividing the visible screen
-            // into the 3×3 tap grid.
-            let viewportX = point.x - view.bounds.minX
-            let viewportY = point.y - view.bounds.minY
-            let column = min(max(Int(viewportX / max(view.bounds.width / 3, 1)), 0), 2)
-            let row = min(max(Int(viewportY / max(view.bounds.height / 3, 1)), 0), 2)
-            let index = row * 3 + column
-            let action = index == 4
-                ? 0
-                : (parent.clickActions.indices.contains(index) ? parent.clickActions[index] : 0)
+            let action = ReaderTapZone.action(at: point, in: view.bounds, clickActions: parent.clickActions)
 
             if parent.pageAnimation == 3, action == 1 || action == 2 {
+                return
+            }
+            // While a turn is animating, only further page turns are
+            // accepted (they queue); menu/bookmark/etc. taps must not fire
+            // underneath the transition (upstream 48c6178).
+            if isTurningPage, action != 1, action != 2 {
                 return
             }
             switch action {
@@ -894,52 +963,150 @@ struct ReaderTextView: UIViewRepresentable {
             turnPage(gesture.direction == .left ? 1 : -1)
         }
 
+        func resetRapidTurns() {
+            rapidPacer.reset()
+            queuedTurns.removeAll()
+        }
+
+        func clearQueuedTurns() {
+            queuedTurns.removeAll()
+        }
+
+        /// Entry point for tap/swipe page turns. A turn requested while the
+        /// previous one is still animating is queued (upstream 48c6178)
+        /// instead of dropped, with the speed recorded at tap time so the
+        /// cadence is honored even if rendering outlasts the burst window
+        /// (a89f13f). An opposite-direction tap cancels the last queued
+        /// turn rather than queueing a round trip.
         func turnPage(_ direction: Int) {
-            guard !isTurningPage, let view = textView else { return }
+            guard let view = textView else { return }
             if isAutoReading { resetAutoReadForPageChange() }
-            let (minimum, maximum) = scrollLimits(for: view)
-            let target = nextPageOffset(in: view, direction: direction)
-            if direction < 0, view.contentOffset.y <= minimum + 0.5 {
-                parent.onReachedStart(contentCharacter(at: view.contentOffset, in: view))
+            let speed = rapidPacer.recordTurn(direction, at: CACurrentMediaTime())
+            if isTurningPage {
+                if queuedTurns.last?.direction == -direction {
+                    queuedTurns.removeLast()
+                } else if queuedTurns.count < Self.maxQueuedTurns {
+                    queuedTurns.append((direction, speed))
+                }
                 return
             }
-            if direction > 0, view.contentOffset.y >= maximum - 0.5 {
-                parent.onReachedEnd(contentCharacter(at: view.contentOffset, in: view))
+            performTurn(direction, speed: speed, in: view)
+        }
+
+        private func performTurn(_ direction: Int, speed: Double, in view: UITextView) {
+            let pages = pages(in: view)
+            guard !pages.isEmpty else { return }
+            // A tap can arrive before the scheduled restore of a new
+            // chapter has applied its scroll offset. Turn from the restore
+            // target page (first/last boundary for a chapter entry) instead
+            // of the stale offset, which flashed the chapter start when
+            // turning back (upstream 9500ac1), and cancel the pending
+            // restore so it cannot snap back over this turn.
+            let baseIndex: Int
+            var boundaryPosition = contentCharacter(at: view.contentOffset, in: view)
+            if let pendingRestorePosition {
+                boundaryPosition = min(max(pendingRestorePosition, 0), parent.text.utf16.count)
+                self.pendingRestorePosition = nil
+                layoutGeneration &+= 1
+                if pendingRestorePosition == 0 {
+                    baseIndex = 0
+                } else {
+                    let location = ReaderPositionResolver.renderedLocation(
+                        position: pendingRestorePosition,
+                        prefixLength: renderedPrefixLength,
+                        renderedLength: view.text.utf16.count
+                    )
+                    baseIndex = pages.firstIndex { NSLocationInRange(location, $0.characterRange) }
+                        ?? pages.count - 1
+                }
+            } else {
+                baseIndex = pageIndex(in: view, pages: pages)
+            }
+            if direction < 0, baseIndex <= 0 {
+                queuedTurns.removeAll()
+                parent.onReachedStart(boundaryPosition)
                 return
             }
+            if direction > 0, baseIndex >= pages.count - 1 {
+                queuedTurns.removeAll()
+                parent.onReachedEnd(boundaryPosition)
+                return
+            }
+            let target = pages[min(max(baseIndex + direction, 0), pages.count - 1)].offset
             isTurningPage = true
-            let completion: (Bool) -> Void = { [weak self] _ in self?.isTurningPage = false }
+            turnGeneration &+= 1
+            let generation = turnGeneration
+            let finish: () -> Void = { [weak self] in
+                guard let self, self.turnGeneration == generation else { return }
+                self.finishTurn(in: view)
+            }
             switch parent.isEInkMode ? 4 : parent.pageAnimation {
             case 4:
                 view.setContentOffset(CGPoint(x: 0, y: target), animated: false)
-                isTurningPage = false
-            case 0:
+                finish()
+            case 0, 1:
+                // Cover/slide keep this reader's 0.30s base duration; rapid
+                // tapping scales it down to at most 2x (a89f13f cap).
+                let duration = ReaderRapidTurnPacer.turnDuration(base: 0.30, speedMultiplier: speed)
                 let transition = CATransition()
-                transition.duration = 0.3
-                transition.type = direction > 0 ? .reveal : .moveIn
+                transition.duration = duration
+                transition.type = parent.pageAnimation == 0
+                    ? (direction > 0 ? .reveal : .moveIn)
+                    : .push
                 transition.subtype = direction > 0 ? .fromRight : .fromLeft
-                view.layer.add(transition, forKey: "reader-cover")
+                view.layer.add(transition, forKey: parent.pageAnimation == 0 ? "reader-cover" : "reader-slide")
                 view.setContentOffset(CGPoint(x: 0, y: target), animated: false)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.31) { [weak self] in self?.isTurningPage = false }
-            case 1:
-                let transition = CATransition()
-                transition.duration = 0.3
-                transition.type = .push
-                transition.subtype = direction > 0 ? .fromRight : .fromLeft
-                view.layer.add(transition, forKey: "reader-slide")
-                view.setContentOffset(CGPoint(x: 0, y: target), animated: false)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.31) { [weak self] in self?.isTurningPage = false }
+                DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.01) { finish() }
             case 2:
+                let duration = ReaderRapidTurnPacer.turnDuration(base: 0.38, speedMultiplier: speed)
                 UIView.transition(
                     with: view,
-                    duration: 0.38,
+                    duration: duration,
                     options: direction > 0 ? .transitionCurlUp : .transitionCurlDown,
                     animations: { view.setContentOffset(CGPoint(x: 0, y: target), animated: false) },
-                    completion: completion
+                    completion: { _ in finish() }
                 )
             default:
+                let duration = ReaderRapidTurnPacer.turnDuration(base: 0.32, speedMultiplier: speed)
                 view.setContentOffset(CGPoint(x: 0, y: target), animated: true)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in self?.isTurningPage = false }
+                DispatchQueue.main.asyncAfter(deadline: .now() + duration) { finish() }
+            }
+        }
+
+        private func finishTurn(in view: UITextView) {
+            isTurningPage = false
+            if !queuedTurns.isEmpty {
+                let next = queuedTurns.removeFirst()
+                performTurn(next.direction, speed: next.speed, in: view)
+                // A boundary turn clears the queue and leaves via
+                // onReachedStart/onReachedEnd; anything deferred for the
+                // old chapter is dropped by the generation check below.
+                if isTurningPage { return }
+            }
+            flushDeferredTurnUpdates()
+            reportPage(in: view)
+        }
+
+        private func flushDeferredTurnUpdates() {
+            let metrics = deferredTurnMetrics
+            let position = deferredTurnPosition
+            let generation = deferredTurnGeneration
+            deferredTurnMetrics = nil
+            deferredTurnPosition = nil
+            deferredTurnGeneration = nil
+            guard metrics != nil || position != nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, generation == nil || generation == self.layoutGeneration else { return }
+                if let metrics {
+                    if self.parent.currentPage != metrics.current { self.parent.currentPage = metrics.current }
+                    if self.parent.totalPages != metrics.total { self.parent.totalPages = metrics.total }
+                }
+                if let position {
+                    if self.parent.readerPosition != position.position {
+                        self.parent.readerPosition = position.position
+                    }
+                    if position.pageChanged { self.parent.onPageChanged() }
+                }
             }
         }
 

@@ -5,9 +5,8 @@ import UniformTypeIdentifiers
 extension ReaderView {
 
     var clickActions: [Int] {
-        // Keep persisted action IDs stable; the removed sync action becomes a no-op.
         [clickActionTL, clickActionTC, clickActionTR, clickActionML, 0, clickActionMR, clickActionBL, clickActionBC, clickActionBR]
-            .map { $0 == 12 ? -1 : $0 }
+            .map(ReaderTapZone.normalized)
     }
 
     static let tapActionChoices: [(Int, String)] = [
@@ -19,62 +18,15 @@ extension ReaderView {
 
     var clickActionSettings: some View {
         NavigationStack {
-            VStack(spacing: 8) {
-                ForEach(0..<3, id: \.self) { row in
-                    HStack(spacing: 8) {
-                        ForEach(0..<3, id: \.self) { column in
-                            let index = row * 3 + column
-                            VStack(spacing: 8) {
-                                Text(["左上", "上中", "右上", "左中", "中央", "右中", "左下", "下中", "右下"][index])
-                                    .font(.caption).foregroundStyle(.secondary)
-                                if index == 4 {
-                                    Text("固定：菜单")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(ReadingTheme.accent)
-                                        .frame(maxWidth: .infinity, minHeight: 32)
-                                } else {
-                                    Picker("动作", selection: clickActionBinding(at: index)) {
-                                        ForEach(Self.tapActionChoices, id: \.0) { action in
-                                            Text(action.1).tag(action.0)
-                                        }
-                                    }
-                                    .labelsHidden()
-                                    .frame(maxWidth: .infinity)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(6)
-                            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
-                        }
+            ReaderClickActionsGrid(choices: Self.tapActionChoices)
+                .navigationTitle("点击区域设置")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showsClickActionSettings = false }
                     }
                 }
-            }
-            .padding(10)
-            .navigationTitle("点击区域设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { showsClickActionSettings = false }
-                }
-            }
         }
-    }
-
-    func clickActionBinding(at index: Int) -> Binding<Int> {
-        let binding: Binding<Int> = switch index {
-        case 0: $clickActionTL
-        case 1: $clickActionTC
-        case 2: $clickActionTR
-        case 3: $clickActionML
-        case 5: $clickActionMR
-        case 6: $clickActionBL
-        case 7: $clickActionBC
-        default: $clickActionBR
-        }
-        return Binding(
-            get: { binding.wrappedValue == 12 ? -1 : binding.wrappedValue },
-            set: { binding.wrappedValue = $0 }
-        )
     }
 
     func handleTapAction(_ action: Int) {

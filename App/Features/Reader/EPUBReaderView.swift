@@ -22,12 +22,16 @@ final class EPUBReaderModel: ObservableObject, EPUBNavigatorDelegate {
     @Published private(set) var errorMessage: String?
     @Published private(set) var isLoading = false
     @Published var showsControls = true
+    /// Shared 3x3 tap-zone actions (same persisted settings as the text
+    /// reader), supplied by the view.
+    var clickActions: [Int] = ReaderTapZone.defaultActions
+    var isScrollMode = false
+    var onTapAction: ((Int) -> Void)?
     var onLocationChanged: ((Locator, BookChapter) -> Void)?
     let book: Book
     let chapters: [BookChapter]
     let initialIndex: Int
     private let httpClient = DefaultHTTPClient()
-    private var navigationAdapter: DirectionalNavigationAdapter?
 
     init(book: Book, chapters: [BookChapter], initialIndex: Int) {
         self.book = book
@@ -77,9 +81,10 @@ final class EPUBReaderModel: ObservableObject, EPUBNavigatorDelegate {
             )
             controller.delegate = self
             controller.view.accessibilityIdentifier = "reader.epub"
-            let adapter = DirectionalNavigationAdapter()
-            adapter.bind(to: controller)
-            navigationAdapter = adapter
+            // No DirectionalNavigationAdapter: its edge taps ran together
+            // with the delegate's didTapAt, so an edge tap both turned the
+            // page and toggled the chrome (upstream 05a573d). Taps are
+            // routed through the shared ReaderTapZone policy in didTapAt.
             var entries: [TOCEntry] = []
             func append(_ links: [ReadiumShared.Link], depth: Int) {
                 for link in links {
@@ -133,7 +138,76 @@ final class EPUBReaderModel: ObservableObject, EPUBNavigatorDelegate {
     }
 
     func navigator(_ navigator: VisualNavigator, didTapAt point: CGPoint) {
-        showsControls.toggle()
+        Task { await handleTap(at: point, bounds: navigator.view.bounds) }
+    }
+
+    /// Returns whether the tap was consumed. With the chrome visible any
+    /// tap hides it; with it hidden, the center zone shows it and the
+    /// configured page/chapter zones navigate without opening the menu.
+    @discardableResult
+    func handleTap(at point: CGPoint, bounds: CGRect) async -> Bool {
+        if showsControls {
+            showsControls = false
+            return true
+        }
+        let action = ReaderTapZone.action(at: point, in: bounds, clickActions: clickActions)
+        switch action {
+        case 0:
+            showsControls = true
+            return true
+        case 1:
+            guard !isScrollMode else { return false }
+            _ = await goForward()
+            return true
+        case 2:
+            guard !isScrollMode else { return false }
+            _ = await goBackward()
+            return true
+        case 3:
+            return await goToAdjacentChapter(1)
+        case 4:
+            return await goToAdjacentChapter(-1)
+        case 7, 10:
+            onTapAction?(action)
+            return true
+        default:
+            return false
+        }
+    }
+
+    @discardableResult
+    func goForward() async -> Bool {
+        guard let navigator else { return false }
+        return await navigator.goForward()
+    }
+
+    @discardableResult
+    func goBackward() async -> Bool {
+        guard let navigator else { return false }
+        return await navigator.goBackward()
+    }
+
+    @discardableResult
+    func goToAdjacentChapter(_ delta: Int) async -> Bool {
+        guard let navigator else { return false }
+        if let current = currentChapter,
+           let position = chapters.firstIndex(where: { $0.index == current.index }) {
+            let targetIndex = position + delta
+            if chapters.indices.contains(targetIndex), let targetLink = link(for: chapters[targetIndex]) {
+                await go(to: targetLink)
+                return true
+            }
+        }
+        let spine = navigator.publication.readingOrder
+        if let currentHref = location?.href.string,
+           let spineIndex = spine.firstIndex(where: { Self.path($0.href.string) == Self.path(currentHref) }) {
+            let targetIndex = spineIndex + delta
+            if spine.indices.contains(targetIndex) {
+                await go(to: spine[targetIndex])
+                return true
+            }
+        }
+        return false
     }
 
     func clearError() { errorMessage = nil }
@@ -170,6 +244,20 @@ struct EPUBReaderView: View {
     @AppStorage("epubScroll") private var scroll = false
     @AppStorage("epubPublisherStyles") private var publisherStyles = true
     @AppStorage("epubTheme") private var theme = "system"
+    // Same persisted tap zones as the text reader (ReaderView).
+    @AppStorage("clickActionTopLeft") private var clickActionTL = 2
+    @AppStorage("clickActionTopCenter") private var clickActionTC = 2
+    @AppStorage("clickActionTopRight") private var clickActionTR = 1
+    @AppStorage("clickActionMiddleLeft") private var clickActionML = 2
+    @AppStorage("clickActionMiddleRight") private var clickActionMR = 1
+    @AppStorage("clickActionBottomLeft") private var clickActionBL = 2
+    @AppStorage("clickActionBottomCenter") private var clickActionBC = 1
+    @AppStorage("clickActionBottomRight") private var clickActionBR = 1
+
+    private var clickActions: [Int] {
+        [clickActionTL, clickActionTC, clickActionTR, clickActionML, 0, clickActionMR, clickActionBL, clickActionBC, clickActionBR]
+            .map(ReaderTapZone.normalized)
+    }
 
     init(book: Book, chapters: [BookChapter], initialIndex: Int) {
         _model = StateObject(wrappedValue: EPUBReaderModel(book: book, chapters: chapters, initialIndex: initialIndex))
@@ -204,6 +292,9 @@ struct EPUBReaderView: View {
         .navigationBarHidden(true)
         .toolbar(.hidden, for: .tabBar)
         .task {
+            model.clickActions = clickActions
+            model.isScrollMode = scroll
+            model.onTapAction = handleTapAction
             model.onLocationChanged = { locator, chapter in
                 guard !showsTextReader else { return }
                 if !isScrubbing { sliderProgress = locator.locations.totalProgression ?? 0 }
@@ -217,6 +308,8 @@ struct EPUBReaderView: View {
             await model.open(preferences: preferences)
         }
         .onChange(of: preferences) { _, newValue in model.apply(newValue) }
+        .onChange(of: clickActions) { _, newValue in model.clickActions = newValue }
+        .onChange(of: scroll) { _, newValue in model.isScrollMode = newValue }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { saveProgress(); Task { await activity.endReading(model.book) } }
             else { activity.beginReading(model.book) }
@@ -258,13 +351,7 @@ struct EPUBReaderView: View {
             }
             Spacer(minLength: 0)
             Menu {
-                Button("添加书签", systemImage: "bookmark") {
-                    guard let locator = model.location, let chapter = model.currentChapter else { return }
-                    Task {
-                        await activity.addBookmark(book: model.book, chapter: chapter, position: 0,
-                                                   content: locator.text.highlight ?? chapter.title, epubLocation: locator.jsonString)
-                    }
-                }
+                Button("添加书签", systemImage: "bookmark") { addCurrentBookmark() }
                 Button("我的书签", systemImage: "bookmark.fill") { showsBookmarks = true }
                 Button("纯文本阅读", systemImage: "doc.text") { saveProgress(); showsTextReader = true }
             } label: { Image(systemName: "ellipsis.circle").font(.title3) }
@@ -283,14 +370,14 @@ struct EPUBReaderView: View {
                     .font(.caption.monospacedDigit()).frame(width: 42)
             }
             HStack {
-                Button { Task { _ = await model.navigator?.goBackward() } } label: { Image(systemName: "chevron.left") }
+                Button { Task { await model.goBackward() } } label: { Image(systemName: "chevron.left") }
                     .accessibilityLabel("上一页")
                 Spacer()
                 Button("目录", systemImage: "list.bullet") { showsTOC = true }
                 Spacer()
                 Button("排版", systemImage: "textformat.size") { showsSettings = true }
                 Spacer()
-                Button { Task { _ = await model.navigator?.goForward() } } label: { Image(systemName: "chevron.right") }
+                Button { Task { await model.goForward() } } label: { Image(systemName: "chevron.right") }
                     .accessibilityLabel("下一页")
             }.font(.subheadline)
         }.padding(.horizontal, 20).padding(.vertical, 12)
@@ -318,6 +405,15 @@ struct EPUBReaderView: View {
                 Section("阅读方式") {
                     Toggle("滚动阅读", isOn: $scroll)
                     Toggle("使用原书排版", isOn: $publisherStyles)
+                }
+                Section("点击区域") {
+                    NavigationLink {
+                        ReaderClickActionsGrid(choices: ReaderTapZone.epubChoices)
+                            .navigationTitle("点击区域设置")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        Label("点击区域设置", systemImage: "square.grid.3x3")
+                    }
                 }
                 Section("字号") {
                     Slider(value: $fontScale, in: 0.7...2.0, step: 0.1)
@@ -356,6 +452,26 @@ struct EPUBReaderView: View {
             }
             .navigationTitle("书签").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showsBookmarks = false } } }
+        }
+    }
+
+    private func addCurrentBookmark() {
+        guard let locator = model.location, let chapter = model.currentChapter else { return }
+        Task {
+            await activity.addBookmark(book: model.book, chapter: chapter, position: 0,
+                                       content: locator.text.highlight ?? chapter.title, epubLocation: locator.jsonString)
+        }
+    }
+
+    private func handleTapAction(_ action: Int) {
+        switch action {
+        case 7:
+            addCurrentBookmark()
+        case 10:
+            model.showsControls = false
+            showsTOC = true
+        default:
+            break
         }
     }
 

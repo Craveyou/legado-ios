@@ -44,6 +44,45 @@ final class EPUBReaderIntegrationTests: XCTestCase {
         XCTAssertEqual(EPUBReaderModel.path(try XCTUnwrap(restored.location).href.string), "Text/chapter.xhtml")
     }
 
+    func testEPUBTapZonesTurnPagesWithoutOpeningMenuAndRespectCustomActions() async {
+        // 05a573d: an EPUB edge tap used to both turn the page (adapter)
+        // and toggle the chrome (didTapAt). Edge taps must not open the
+        // menu; the center zone does.
+        let book = Book(bookUrl: "demo://epub-tap", name: "书", author: "作者")
+        let model = EPUBReaderModel(book: book, chapters: [], initialIndex: 0)
+        let bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
+        model.showsControls = true
+        // Any tap hides visible chrome first.
+        var consumed = await model.handleTap(at: CGPoint(x: 380, y: 422), bounds: bounds)
+        XCTAssertTrue(consumed)
+        XCTAssertFalse(model.showsControls)
+        // Edge tap with chrome hidden: page-turn zone, menu stays closed
+        // (no navigator in this unit test, so the turn itself is a no-op).
+        consumed = await model.handleTap(at: CGPoint(x: 380, y: 422), bounds: bounds)
+        XCTAssertTrue(consumed)
+        XCTAssertFalse(model.showsControls)
+        consumed = await model.handleTap(at: CGPoint(x: 10, y: 422), bounds: bounds)
+        XCTAssertTrue(consumed)
+        XCTAssertFalse(model.showsControls)
+        // Center tap opens the menu.
+        consumed = await model.handleTap(at: CGPoint(x: 195, y: 422), bounds: bounds)
+        XCTAssertTrue(consumed)
+        XCTAssertTrue(model.showsControls)
+        // Custom action: right-middle = no action, tap is not consumed
+        // and does not open the menu.
+        model.showsControls = false
+        model.clickActions = [2, 2, 1, 2, 0, -1, 2, 1, 1]
+        consumed = await model.handleTap(at: CGPoint(x: 380, y: 422), bounds: bounds)
+        XCTAssertFalse(consumed)
+        XCTAssertFalse(model.showsControls)
+        // Scroll mode: page-turn zones do not turn.
+        model.clickActions = ReaderTapZone.defaultActions
+        model.isScrollMode = true
+        consumed = await model.handleTap(at: CGPoint(x: 380, y: 422), bounds: bounds)
+        XCTAssertFalse(consumed)
+        XCTAssertFalse(model.showsControls)
+    }
+
     private func waitForLocation(_ path: String, in model: EPUBReaderModel) async throws {
         // Readium reports locations after the spread has finished laying out.
         for _ in 0..<100 {

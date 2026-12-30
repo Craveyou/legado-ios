@@ -330,12 +330,7 @@ struct ReaderScrollView: UIViewRepresentable {
                 parent.configuration.onTapAction(0)
                 return
             }
-            let x = point.x - view.bounds.minX, y = point.y - view.bounds.minY
-            let column = min(max(Int(x / max(view.bounds.width / 3, 1)), 0), 2)
-            let row = min(max(Int(y / max(view.bounds.height / 3, 1)), 0), 2)
-            let index = row * 3 + column
-            let actions = parent.configuration.clickActions
-            let action = index == 4 ? 0 : (actions.indices.contains(index) ? actions[index] : 0)
+            let action = ReaderTapZone.action(at: point, in: view.bounds, clickActions: parent.configuration.clickActions)
             if action != 1, action != 2, action != -1 { parent.configuration.onTapAction(action) }
         }
 
@@ -464,6 +459,7 @@ final class ReaderScrollChapterLayout {
     let container: NSTextContainer
     let bodyStart: Int
     let left: CGFloat
+    private let headingSpacingDelegate = ReaderHeadingTopSpacingDelegate()
     private var fragments: [(range: NSRange, top: CGFloat, height: CGFloat)] = []
     var blocks: [ReaderScrollBlock] {
         fragments.map { .init(chapter: self, glyphRange: $0.range, top: $0.top, height: $0.height) }
@@ -477,12 +473,17 @@ final class ReaderScrollChapterLayout {
         container = NSTextContainer(size: CGSize(width: textWidth, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         let attributed = NSMutableAttributedString(string: "")
-        if configuration.titleMode != 2, !chapter.title.isEmpty {
+        let hasHeading = configuration.titleMode != 2 && !chapter.title.isEmpty
+        if hasHeading {
             attributed.append(NSAttributedString(string: chapter.title + "\n", attributes: typography.headingAttributes))
         }
         bodyStart = attributed.length
         let body = chapter.error.map { "本章加载失败\n\n\($0)\n\n轻点打开阅读菜单。\n" } ?? (chapter.content.isEmpty ? "本章暂无正文\n" : chapter.content)
         attributed.append(NSAttributedString(string: body, attributes: typography.bodyAttributes))
+        // TextKit 1 drops paragraphSpacingBefore on the first paragraph;
+        // the delegate restores the heading's top spacing (05a573d).
+        headingSpacingDelegate.topSpacing = hasHeading ? typography.titleTopSpacing : 0
+        manager.delegate = headingSpacingDelegate
         storage = NSTextStorage(attributedString: attributed)
         storage.addLayoutManager(manager)
         manager.addTextContainer(container)
@@ -549,8 +550,10 @@ private final class ReaderScrollCanvas: UIView {
 struct ReaderTypography {
     let bodyAttributes: [NSAttributedString.Key: Any]
     let headingAttributes: [NSAttributedString.Key: Any]
+    let titleTopSpacing: CGFloat
 
     init(configuration c: ReaderTextView) {
+        titleTopSpacing = CGFloat(max(0, c.titleTopSpacing))
         let weight: UIFont.Weight = switch c.fontWeight { case 1: .bold; case 2: .light; default: .regular }
         let font = ReaderFontStore.font(at: c.fontPath, size: CGFloat(c.fontSize), weight: c.fontWeight)
             ?? (c.fontWeight == 0 ? (UIFont(name: "STSongti-SC-Regular", size: CGFloat(c.fontSize))
