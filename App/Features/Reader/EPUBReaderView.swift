@@ -200,7 +200,7 @@ final class EPUBReaderModel: ObservableObject, EPUBNavigatorDelegate {
         }
         let spine = navigator.publication.readingOrder
         if let currentHref = location?.href.string,
-           let spineIndex = spine.firstIndex(where: { Self.path($0.href.string) == Self.path(currentHref) }) {
+           let spineIndex = spine.firstIndex(where: { Self.path($0.href) == Self.path(currentHref) }) {
             let targetIndex = spineIndex + delta
             if spine.indices.contains(targetIndex) {
                 await go(to: spine[targetIndex])
